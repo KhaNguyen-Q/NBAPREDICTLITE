@@ -1,0 +1,101 @@
+{
+  "model_name": "xgb_tree_model",
+  "model_path": "models/xgb_tree_model.pkl",
+  "task_type": "team_classification",
+  "dataset_path": "data/processed/games_with_features.csv",
+  "feature_count": 45,
+  "feature_columns": [
+    "SEASON_ID",
+    "GAME_ID",
+    "IS_AWAY",
+    "HOME",
+    "ADULT_ENTERTAINMENT_INDEX",
+    "pts_last5",
+    "pts_last10",
+    "reb_last5",
+    "reb_last10",
+    "ast_last5",
+    "ast_last10",
+    "fg_pct_last5",
+    "fg_pct_last10",
+    "fg3_pct_last5",
+    "fg3_pct_last10",
+    "ft_pct_last5",
+    "ft_pct_last10",
+    "plus_minus_last5",
+    "plus_minus_last10",
+    "REST_DAYS",
+    "TRAVEL_KM",
+    "TZ_DIFF",
+    "TRAVEL_DISTANCE",
+    "TIMEZONE_SHIFT",
+    "WIN_STREAK",
+    "INJURY_IMPACT",
+    "HOME_TEAM",
+    "AWAY_TEAM",
+    "HOME_ML_PRICE",
+    "AWAY_ML_PRICE",
+    "HOME_ML_PROB",
+    "AWAY_ML_PROB",
+    "HOME_SPREAD_POINT",
+    "AWAY_SPREAD_POINT",
+    "TOTAL_POINT",
+    "H2H_BOOKMAKERS_COUNT",
+    "SPREAD_BOOKMAKERS_COUNT",
+    "TOTALS_BOOKMAKERS_COUNT",
+    "OPP_ML_PRICE",
+    "OPP_IMPLIED_PROB",
+    "ODDS_PROB_DIFF",
+    "PUBLIC_BIAS_INDICATOR",
+    "OPP_SPREAD_POINT",
+    "BACK_TO_BACK",
+    "fatigue_index"
+  ],
+  "metrics": {
+    "holdout": {
+      "accuracy": 0.5586003372681282,
+      "log_loss": 0.7455965708499378,
+      "brier_score": 0.2657356858253479,
+      "roc_auc": 0.5855568354736408
+    },
+    "rolling_cv": [
+      {
+        "accuracy": 0.5385763490241102,
+        "log_loss": 0.8278414805186521,
+        "brier_score": 0.29090186953544617,
+        "roc_auc": 0.5603937446192877,
+        "fold": "fold_1_split_2023-02-04"
+      },
+      {
+        "accuracy": 0.5410769761822575,
+        "log_loss": 0.7869656823530632,
+        "brier_score": 0.2804356813430786,
+        "roc_auc": 0.562521890583727,
+        "fold": "fold_2_split_2024-03-04"
+      },
+      {
+        "accuracy": 0.5658724597056762,
+        "log_loss": 0.7492477633432841,
+        "brier_score": 0.2651728689670563,
+        "roc_auc": 0.5968518548534845,
+        "fold": "fold_3_split_2025-03-20"
+      },
+      {
+        "accuracy": 0.75,
+        "log_loss": 0.610865419226039,
+        "brier_score": 0.21166446805000305,
+        "roc_auc": 0.75,
+        "fold": "fold_4_split_2026-03-30"
+      }
+    ],
+    "calibration": {
+      "ece": 0.16200201867602357,
+      "bins": 10,
+      "path": "reports\\calibration_tree.csv"
+    }
+  },
+  "split": "time-based split at 2025-05-07",
+  "trained_at": "2026-04-01T02:05:47.058182+00:00",
+  "train_rows": 9534,
+  "test_rows": 2372
+}

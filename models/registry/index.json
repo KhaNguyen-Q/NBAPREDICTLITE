@@ -1,0 +1,25 @@
+{
+  "updated_at": "2026-04-05T01:54:33.832227+00:00",
+  "entries": [
+    {
+      "model_name": "automl_challenger",
+      "entry_path": "models/registry/automl_challenger_20260405_015433.json",
+      "updated_at": "2026-04-05T01:54:33.832191+00:00"
+    },
+    {
+      "model_name": "player_projection_model",
+      "entry_path": "models/registry/player_projection_model_20260405_015311.json",
+      "updated_at": "2026-04-05T01:53:11.270733+00:00"
+    },
+    {
+      "model_name": "xgb_tree_model",
+      "entry_path": "models/registry/xgb_tree_model_20260405_014824.json",
+      "updated_at": "2026-04-05T01:48:24.255058+00:00"
+    },
+    {
+      "model_name": "logistic_baseline",
+      "entry_path": "models/registry/logistic_baseline_20260405_014822.json",
+      "updated_at": "2026-04-05T01:48:22.148711+00:00"
+    }
+  ]
+}

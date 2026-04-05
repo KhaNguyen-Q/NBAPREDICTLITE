@@ -1,0 +1,68 @@
+{
+  "model_name": "logistic_baseline",
+  "model_path": "models/logistic_baseline.pkl",
+  "task_type": "team_classification",
+  "dataset_path": "data/processed/games_with_features.csv",
+  "feature_count": 12,
+  "feature_columns": [
+    "pts_last5",
+    "reb_last5",
+    "ast_last5",
+    "pts_last10",
+    "reb_last10",
+    "ast_last10",
+    "REST_DAYS",
+    "BACK_TO_BACK",
+    "TRAVEL_DISTANCE",
+    "TIMEZONE_SHIFT",
+    "fatigue_index",
+    "ADULT_ENTERTAINMENT_INDEX"
+  ],
+  "metrics": {
+    "holdout": {
+      "accuracy": 0.563055780113177,
+      "log_loss": 0.684471897719226,
+      "brier_score": 0.24570051543835664,
+      "roc_auc": 0.5764423328279396
+    },
+    "rolling_cv": [
+      {
+        "accuracy": 0.5481399222654081,
+        "log_loss": 0.6867954289669325,
+        "brier_score": 0.24684078343241472,
+        "roc_auc": 0.5714837695365046,
+        "fold": "fold_1_split_2023-02-05"
+      },
+      {
+        "accuracy": 0.5573333333333333,
+        "log_loss": 0.6821106657229052,
+        "brier_score": 0.24454343549947333,
+        "roc_auc": 0.5839736221489504,
+        "fold": "fold_2_split_2024-03-05"
+      },
+      {
+        "accuracy": 0.5587440918298447,
+        "log_loss": 0.6841741752961918,
+        "brier_score": 0.24555565416995548,
+        "roc_auc": 0.5777791252840401,
+        "fold": "fold_3_split_2025-03-21"
+      },
+      {
+        "accuracy": 0.7142857142857143,
+        "log_loss": 0.649609959881769,
+        "brier_score": 0.22833111056553035,
+        "roc_auc": 0.7346938775510204,
+        "fold": "fold_4_split_2026-03-31"
+      }
+    ],
+    "calibration": {
+      "ece": 0.05124230826706404,
+      "bins": 10,
+      "path": "reports\\calibration_baseline.csv"
+    }
+  },
+  "split": "time-based split at 2025-05-08",
+  "trained_at": "2026-04-02T02:28:48.627468+00:00",
+  "train_rows": 9828,
+  "test_rows": 2474
+}

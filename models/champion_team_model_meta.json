@@ -1,0 +1,45 @@
+{
+  "champion_model_name": "automl_challenger",
+  "champion_model_path": "models/champion_team_model.pkl",
+  "source_model_path": "models/automl_challenger.pkl",
+  "registry_entry_path": "models/registry\\automl_challenger_20260403_035147.json",
+  "score": 0.488867805685524,
+  "trained_at": "2026-04-03T03:51:47.643678+00:00",
+  "holdout": {
+    "accuracy": 0.6054971705739692,
+    "log_loss": 0.6591287413218714,
+    "brier_score": 0.23347640223100294,
+    "roc_auc": 0.6473408009619909
+  },
+  "runner_ups": [
+    {
+      "model_name": "logistic_baseline",
+      "model_path": "models/logistic_baseline.pkl",
+      "registry_entry_path": "models/registry/logistic_baseline_20260405_014822.json",
+      "score": 0.5072051668168857,
+      "trained_at": "2026-04-05T01:48:22.109843+00:00",
+      "holdout": {
+        "accuracy": 0.563055780113177,
+        "log_loss": 0.684471897719226,
+        "brier_score": 0.24570051543835664,
+        "roc_auc": 0.5764423328279396
+      }
+    },
+    {
+      "model_name": "xgb_tree_model",
+      "model_path": "models/xgb_tree_model.pkl",
+      "registry_entry_path": "models/registry/xgb_tree_model_20260405_014824.json",
+      "score": 0.551345305908826,
+      "trained_at": "2026-04-05T01:48:24.241069+00:00",
+      "holdout": {
+        "accuracy": 0.5646725949878739,
+        "log_loss": 0.7466655113297611,
+        "brier_score": 0.2655693292617798,
+        "roc_auc": 0.5899781722172844
+      }
+    }
+  ],
+  "promoted": false,
+  "promotion_reason": "winner score 0.494910 did not beat incumbent 0.488868 by required margin 0.005000",
+  "promotion_min_improvement": 0.005
+}

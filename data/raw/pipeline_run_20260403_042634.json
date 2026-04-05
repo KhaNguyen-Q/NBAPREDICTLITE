@@ -1,0 +1,184 @@
+{
+  "run_id": "20260403_042634",
+  "started_at_utc": "2026-04-03T04:26:34.802875+00:00",
+  "completed_at_utc": "2026-04-03T04:34:29.277881+00:00",
+  "status": "success",
+  "steps": [
+    {
+      "step": "get_data",
+      "status": "success",
+      "elapsed_sec": 7.3
+    },
+    {
+      "step": "fetch_players",
+      "status": "success",
+      "elapsed_sec": 7.07
+    },
+    {
+      "step": "fetch_player_logs",
+      "status": "success",
+      "elapsed_sec": 7.14
+    },
+    {
+      "step": "fetch_odds",
+      "status": "success",
+      "elapsed_sec": 0.01
+    },
+    {
+      "step": "fetch_schedule",
+      "status": "success",
+      "elapsed_sec": 2.75
+    },
+    {
+      "step": "fetch_availability",
+      "status": "success",
+      "elapsed_sec": 1.39
+    },
+    {
+      "step": "build_features",
+      "status": "success",
+      "elapsed_sec": 32.96
+    },
+    {
+      "step": "build_inference_features",
+      "status": "success",
+      "elapsed_sec": 0.63
+    },
+    {
+      "step": "generate_monitoring_report",
+      "status": "success",
+      "elapsed_sec": 0.22
+    },
+    {
+      "step": "generate_prediction_quality_report",
+      "status": "success",
+      "elapsed_sec": 0.25
+    },
+    {
+      "step": "train_baseline",
+      "status": "success",
+      "elapsed_sec": 0.65
+    },
+    {
+      "step": "train_tree_model",
+      "status": "success",
+      "elapsed_sec": 2.8
+    },
+    {
+      "step": "train_player_model",
+      "status": "success",
+      "elapsed_sec": 331.25
+    },
+    {
+      "step": "train_automl_challenger",
+      "status": "success",
+      "elapsed_sec": 79.26
+    },
+    {
+      "step": "generate_monitoring_report_post_retrain",
+      "status": "success",
+      "elapsed_sec": 0.19
+    },
+    {
+      "step": "generate_prediction_quality_report_post_retrain",
+      "status": "success",
+      "elapsed_sec": 0.2
+    },
+    {
+      "step": "promote_champion_model",
+      "status": "success",
+      "elapsed_sec": 0.09
+    }
+  ],
+  "staleness_warnings": [],
+  "retrain": {
+    "triggered": true,
+    "reasons": [
+      "drift max_psi=0.3547 exceeds threshold=0.1800"
+    ],
+    "minimum_data_ready": true,
+    "minimum_data_reason": "minimum data thresholds satisfied",
+    "steps": [
+      {
+        "step": "train_baseline",
+        "status": "success",
+        "elapsed_sec": 0.65
+      },
+      {
+        "step": "train_tree_model",
+        "status": "success",
+        "elapsed_sec": 2.8
+      },
+      {
+        "step": "train_player_model",
+        "status": "success",
+        "elapsed_sec": 331.25
+      },
+      {
+        "step": "train_automl_challenger",
+        "status": "success",
+        "elapsed_sec": 79.26
+      },
+      {
+        "step": "generate_monitoring_report_post_retrain",
+        "status": "success",
+        "elapsed_sec": 0.19
+      },
+      {
+        "step": "generate_prediction_quality_report_post_retrain",
+        "status": "success",
+        "elapsed_sec": 0.2
+      },
+      {
+        "step": "promote_champion_model",
+        "status": "success",
+        "elapsed_sec": 0.09
+      }
+    ],
+    "champion": {
+      "champion_model_name": "automl_challenger",
+      "champion_model_path": "models/champion_team_model.pkl",
+      "source_model_path": "models/automl_challenger.pkl",
+      "registry_entry_path": "models/registry\\automl_challenger_20260403_035147.json",
+      "score": 0.488867805685524,
+      "trained_at": "2026-04-03T03:51:47.643678+00:00",
+      "holdout": {
+        "accuracy": 0.6054971705739692,
+        "log_loss": 0.6591287413218714,
+        "brier_score": 0.23347640223100294,
+        "roc_auc": 0.6473408009619909
+      },
+      "runner_ups": [
+        {
+          "model_name": "logistic_baseline",
+          "model_path": "models/logistic_baseline.pkl",
+          "registry_entry_path": "models/registry\\logistic_baseline_20260403_042735.json",
+          "score": 0.5072051668168855,
+          "trained_at": "2026-04-03T04:27:35.451080+00:00",
+          "holdout": {
+            "accuracy": 0.563055780113177,
+            "log_loss": 0.684471897719226,
+            "brier_score": 0.24570051543835664,
+            "roc_auc": 0.5764423328279396
+          }
+        },
+        {
+          "model_name": "xgb_tree_model",
+          "model_path": "models/xgb_tree_model.pkl",
+          "registry_entry_path": "models/registry\\xgb_tree_model_20260403_042738.json",
+          "score": 0.5498129859438011,
+          "trained_at": "2026-04-03T04:27:38.227189+00:00",
+          "holdout": {
+            "accuracy": 0.5646725949878739,
+            "log_loss": 0.7466655113758224,
+            "brier_score": 0.2655693292617798,
+            "roc_auc": 0.5899781722172844
+          }
+        }
+      ],
+      "promoted": false,
+      "promotion_reason": "winner score 0.488868 did not beat incumbent 0.488868 by required margin 0.005000",
+      "promotion_min_improvement": 0.005
+    }
+  }
+}

@@ -11,12 +11,6 @@ env/
 logs/
 *.log
 
-# Large generated artifacts
-data/raw/
-data/processed/
-models/
-reports/
-
 # OS/editor noise
 .DS_Store
 Thumbs.db
