@@ -1,0 +1,54 @@
+{
+  "generated_at_utc": "2026-04-05T01:54:33.991797+00:00",
+  "freshness": {
+    "upcoming_games": {
+      "exists": true,
+      "age_hours": 0.19,
+      "modified_utc": "2026-04-05T01:43:27.396450+00:00"
+    },
+    "inference_features": {
+      "exists": true,
+      "age_hours": 0.1,
+      "modified_utc": "2026-04-05T01:48:20.610543+00:00"
+    },
+    "injuries_latest": {
+      "exists": true,
+      "age_hours": 0.18,
+      "modified_utc": "2026-04-05T01:43:28.824903+00:00"
+    },
+    "processed_features": {
+      "exists": true,
+      "age_hours": 0.1,
+      "modified_utc": "2026-04-05T01:48:19.800209+00:00"
+    }
+  },
+  "drift": {
+    "status": "high_drift",
+    "latest_game_date": "2026-04-01",
+    "recent_rows": 210,
+    "baseline_rows": 820,
+    "avg_psi": 0.102,
+    "max_psi": 0.3547,
+    "feature_psi": {
+      "pts_last10": 0.3547,
+      "reb_last10": 0.1418,
+      "ast_last10": 0.1091,
+      "REST_DAYS": 0.0441,
+      "TRAVEL_DISTANCE": 0.061,
+      "TIMEZONE_SHIFT": 0.0102,
+      "fatigue_index": 0.0577,
+      "INJURY_IMPACT": 0.1327,
+      "ADULT_ENTERTAINMENT_INDEX": 0.0063
+    }
+  },
+  "alerts": {
+    "overall_status": "warn",
+    "items": [
+      {
+        "name": "high_drift",
+        "severity": "warn",
+        "message": "max_psi=0.3547 >= 0.2500"
+      }
+    ]
+  }
+}

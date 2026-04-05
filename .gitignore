@@ -14,3 +14,7 @@ logs/
 # OS/editor noise
 .DS_Store
 Thumbs.db
+
+#large files
+models/player_projection_model.pkl
+models/automl_challenger.pkl

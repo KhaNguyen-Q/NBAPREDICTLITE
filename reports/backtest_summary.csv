@@ -1,0 +1,2 @@
+model,period,threshold,stake,total_bets,total_staked,total_profit,roi,win_rate,sharpe_like,status
+baseline,overall,0.05,1.0,0,0.0,0.0,0.0,0.0,0.0,no_odds_data
