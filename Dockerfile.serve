@@ -1,0 +1,26 @@
+# Slim API image for web hosting (no torch / training stack).
+FROM python:3.11-slim
+
+WORKDIR /app
+
+COPY requirements-serve.txt /app/requirements-serve.txt
+RUN pip install --no-cache-dir -r /app/requirements-serve.txt
+
+# App code only — mount or COPY serve_bundle artifacts at deploy time.
+COPY api /app/api
+COPY scripts/team_utils.py /app/scripts/team_utils.py
+COPY config /app/config
+RUN mkdir -p /app/scripts /app/data/raw /app/data/processed /app/models /app/reports \
+    && printf '' > /app/scripts/__init__.py
+
+# Optional: bake a pre-exported bundle into the image (CI step before docker build).
+# COPY serve_bundle/ /app/
+
+ENV SERVE_PROFILE=web
+ENV LOAD_PLAYER_MODEL=0
+ENV STRICT_STARTUP_CHECKS=1
+ENV PYTHONPATH=/app
+
+EXPOSE 8000
+
+CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]

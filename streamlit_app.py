@@ -210,7 +210,10 @@ def calibration_summary(df, model_label):
 
 
 st.title("NBA Prediction Dashboard")
-st.caption("Team win probabilities, player projections, and API health checks.")
+st.caption(
+    "Team win probabilities via remote API. "
+    "Player projections use a lightweight heuristic until a slim model is published."
+)
 
 teams = load_teams()
 if not teams:
@@ -230,11 +233,23 @@ def load_upcoming_games(api_base):
 
 with st.sidebar:
     st.header("Controls")
+    # Streamlit Community Cloud: set secrets API_URL (or env) to your hosted FastAPI base.
     default_api = os.getenv("API_URL", "http://127.0.0.1:8000")
-    api_base = st.text_input("API Base URL", value=default_api)
+    try:
+        secret_api = st.secrets["API_URL"]
+        if secret_api:
+            default_api = str(secret_api)
+    except Exception:
+        pass
+    api_base = st.text_input("API Base URL", value=str(default_api).rstrip("/"))
     model = st.selectbox("Model", options=["baseline", "tree", "champion"], index=0)
     compare_models = st.toggle("Compare Baseline vs Tree", value=True)
-    include_player_projection = st.toggle("Include Player Projection", value=True)
+    # Default off for web: team win probs are the primary hosted product.
+    include_player_projection = st.toggle(
+        "Include Player Projection (heuristic)",
+        value=False,
+        help="Uses API heuristic roster averages when the large player model is not loaded.",
+    )
     upcoming_games, upcoming_err = load_upcoming_games(api_base)
     game_options = []
     for game in upcoming_games:

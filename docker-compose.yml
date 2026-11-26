@@ -1,26 +1,31 @@
-version: "3.9"
-
 services:
   api:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.serve
     container_name: nba_prediction_api
     ports:
       - "8000:8000"
     environment:
-      - PIPELINE_MODE=once
+      - SERVE_PROFILE=web
+      - LOAD_PLAYER_MODEL=0
       - STRICT_STARTUP_CHECKS=1
       - DATABASE_URL=postgresql://nba:nba@postgres:5432/nba
     volumes:
+      # Shared workspace so batch jobs can refresh inference artifacts for the API
       - .:/app
     depends_on:
       - postgres
     command: ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
+  # Heavy lift: nightly/full ingest + optional retrain (not on the web request path)
   scheduler:
     build: .
     container_name: nba_pipeline_scheduler
     environment:
       - PIPELINE_MODE=scheduler
+      - PIPELINE_PROFILE=full
+      - PIPELINE_SKIP_HEAVY_TRAIN=1
       - STRICT_STARTUP_CHECKS=0
       - DATABASE_URL=postgresql://nba:nba@postgres:5432/nba
     volumes:
@@ -29,6 +34,19 @@ services:
     restart: unless-stopped
     depends_on:
       - postgres
+
+  # Fast layer refresh only (schedule/injuries/inference) — optional companion to full scheduler
+  serve_refresh:
+    build: .
+    container_name: nba_serve_refresh
+    profiles: ["refresh"]
+    environment:
+      - PIPELINE_MODE=once
+      - PIPELINE_PROFILE=fast
+      - STRICT_STARTUP_CHECKS=0
+    volumes:
+      - .:/app
+    command: ["python", "scripts/update_pipeline.py"]
 
   streamlit:
     build: .

@@ -589,25 +589,19 @@ Exit criteria for Phase 3.5:
 4. Calibration and backtest summary artifacts are generated each cycle.
 5. Monitoring report is generated and visible in API/dashboard.
 
-### Phase 4: deployment and dashboard (NEXT)
+### Phase 4: deployment and dashboard (IN PROGRESS)
 
-Current focus:
-1. Runtime packaging:
-   - add `Dockerfile` and optional `docker-compose.yml`.
-2. Production hardening:
-   - add robust smoke tests and startup checks for API + dashboard.
-3. Evaluation and monitoring:
-   - add calibration, drift tracking, and backtest monitoring panels.
-4. Data reliability:
-   - harden schedule and inference refresh when NBA upstream endpoints are unstable.
-5. Backend persistence (SQL):
-   - add PostgreSQL as the system-of-record for pipeline runs, predictions, and monitoring metrics.
-   - keep CSV outputs as fallback/export, but read operational state from SQL first.
+Hybrid web hosting (see [DEPLOY.md](DEPLOY.md)):
+1. **Streamlit Community Cloud** hosts the UI only (`requirements-streamlit.txt`).
+2. **Separate API host** runs a slim FastAPI image (`Dockerfile.serve`, `SERVE_PROFILE=web`, `LOAD_PLAYER_MODEL=0`).
+3. **Batch jobs** run the heavy pipeline (`PIPELINE_PROFILE=full|fast`) and `scripts/export_serve_bundle.py` publishes small artifacts — not the ~800MB player model.
+4. Team win probabilities are the first hosted product; player projections use heuristic fallback until a slim model exists.
+5. Backend persistence (SQL) remains planned: Postgres as system-of-record for runs/predictions/monitoring.
 
 Exit criteria for Phase 4:
 1. API can be started and validated via documented smoke tests.
-2. Containerized run works on a clean machine.
-3. Dashboard displays live predictions and player projections from saved model artifacts.
+2. Containerized / cloud split run works without loading the player RF artifact.
+3. Dashboard displays live team predictions from the remote API.
 
 ### SQL backend plan (recommended before major UI work)
 

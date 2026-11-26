@@ -38,6 +38,8 @@ STALE_THRESHOLD_HOURS = float(os.environ.get("PIPELINE_STALE_THRESHOLD_HOURS", "
 RETRAIN_MAX_PSI = float(os.environ.get("PIPELINE_RETRAIN_MAX_PSI", "0.18"))
 RETRAIN_ON_STALE = os.environ.get("PIPELINE_RETRAIN_ON_STALE", "1").strip().lower() in {"1", "true", "yes"}
 FORCE_RETRAIN = os.environ.get("PIPELINE_FORCE_RETRAIN", "0").strip().lower() in {"1", "true", "yes"}
+# full = heavy ingest + optional retrain; fast = schedule/availability/inference only (web serve refresh)
+PIPELINE_PROFILE = os.environ.get("PIPELINE_PROFILE", "full").strip().lower()
 MIN_PROCESSED_ROWS_FOR_RETRAIN = int(os.environ.get("MIN_PROCESSED_ROWS_FOR_RETRAIN", "3000"))
 MIN_UPCOMING_ROWS_FOR_RETRAIN = int(os.environ.get("MIN_UPCOMING_ROWS_FOR_RETRAIN", "2"))
 MIN_PLAYER_LOG_ROWS_FOR_RETRAIN = int(os.environ.get("MIN_PLAYER_LOG_ROWS_FOR_RETRAIN", "1000"))
@@ -81,12 +83,17 @@ def _run_with_retry(step_name, fn, max_attempts=3):
     return {"step": step_name, "status": "failed", "error": last_error}
 
 
-def run_update_once():
-    run_ts = datetime.now(timezone.utc)
-    run_id = run_ts.strftime("%Y%m%d_%H%M%S")
-    LOGGER.info(f"=== Pipeline update run {run_id} started ===")
-
-    steps = [
+def _pipeline_steps_for_profile(profile: str):
+    """Batch profiles: full = heavy lift; fast = serve-layer refresh only."""
+    if profile in {"fast", "serve", "web"}:
+        return [
+            ("fetch_schedule", lambda: fetch_upcoming_schedule(days_ahead=7)),
+            ("fetch_availability", fetch_availability_for_upcoming),
+            ("build_inference_features", build_inference_features_main),
+            ("generate_monitoring_report", generate_monitoring_report),
+            ("generate_prediction_quality_report", generate_prediction_quality_report),
+        ]
+    return [
         ("get_data", fetch_games_data),
         ("fetch_players", fetch_players_data),
         ("fetch_player_logs", fetch_player_game_logs_data),
@@ -99,14 +106,33 @@ def run_update_once():
         ("generate_prediction_quality_report", generate_prediction_quality_report),
     ]
 
+
+def run_update_once():
+    run_ts = datetime.now(timezone.utc)
+    run_id = run_ts.strftime("%Y%m%d_%H%M%S")
+    profile = PIPELINE_PROFILE
+    LOGGER.info(f"=== Pipeline update run {run_id} started (profile={profile}) ===")
+
+    steps = _pipeline_steps_for_profile(profile)
+
     results = []
     for step_name, fn in steps:
         results.append(_run_with_retry(step_name, fn, max_attempts=3))
 
-    retrain_info = _maybe_retrain_and_promote()
-    if retrain_info.get("triggered"):
-        for item in retrain_info.get("steps", []):
-            results.append(item)
+    # Retrain only on full profile — never on the web/serve fast path.
+    if profile in {"fast", "serve", "web"}:
+        retrain_info = {
+            "triggered": False,
+            "reasons": [f"skipped for PIPELINE_PROFILE={profile}"],
+            "steps": [],
+            "champion": None,
+        }
+        LOGGER.info("Retrain skipped: fast/serve profile.")
+    else:
+        retrain_info = _maybe_retrain_and_promote()
+        if retrain_info.get("triggered"):
+            for item in retrain_info.get("steps", []):
+                results.append(item)
 
     ok = all(item["status"] == "success" for item in results)
     staleness = _compute_staleness_warnings(threshold_hours=STALE_THRESHOLD_HOURS)
@@ -114,6 +140,7 @@ def run_update_once():
         LOGGER.warning(warning)
     run_record = {
         "run_id": run_id,
+        "pipeline_profile": profile,
         "started_at_utc": run_ts.isoformat(),
         "completed_at_utc": datetime.now(timezone.utc).isoformat(),
         "status": "success" if ok else "partial_failure",
@@ -205,15 +232,22 @@ def _maybe_retrain_and_promote():
         return retrain_record
 
     LOGGER.info("Retrain triggered. Reasons: %s", "; ".join(reasons))
+    # Team models first; player/automl are optional heavy steps (skip via PIPELINE_SKIP_HEAVY_TRAIN=1).
+    skip_heavy = os.environ.get("PIPELINE_SKIP_HEAVY_TRAIN", "0").strip().lower() in {"1", "true", "yes"}
     train_steps = [
         ("train_baseline", train_baseline),
         ("train_tree_model", train_tree_model),
-        ("train_player_model", train_player_model),
-        ("train_automl_challenger", run_automl_challenger),
+    ]
+    if not skip_heavy:
+        train_steps.extend([
+            ("train_player_model", train_player_model),
+            ("train_automl_challenger", run_automl_challenger),
+        ])
+    train_steps.extend([
         ("generate_monitoring_report_post_retrain", generate_monitoring_report),
         ("generate_prediction_quality_report_post_retrain", generate_prediction_quality_report),
         ("promote_champion_model", promote_champion_model),
-    ]
+    ])
     for step_name, fn in train_steps:
         retrain_record["steps"].append(_run_with_retry(step_name, fn, max_attempts=1))
 

@@ -8,3 +8,12 @@ __pycache__/
 *.sqlite3
 .env
 notebooks/
+serve_bundle/
+models/player_projection_model.pkl
+models/automl_challenger.pkl
+models/lstm_sequence_model.pt
+models/ensemble_meta.pkl
+.venv/
+venv/
+logs/
+*.log

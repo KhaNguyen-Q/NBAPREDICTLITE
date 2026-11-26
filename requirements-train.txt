@@ -1,0 +1,10 @@
+# Full local / batch training + pipeline dependencies.
+-r requirements-serve.txt
+streamlit>=1.38
+altair>=5.0
+lightgbm>=3.4
+torch>=2.0
+psycopg2-binary>=2.9
+nba-api>=1.1.10
+beautifulsoup4>=4.12
+apscheduler>=3.10

@@ -1,0 +1,5 @@
+# Streamlit Community Cloud UI only — talks to a remote API via API_URL.
+streamlit>=1.38
+pandas>=2.0
+requests>=2.31
+altair>=5.0

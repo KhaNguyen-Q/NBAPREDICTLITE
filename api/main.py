@@ -42,9 +42,13 @@ SCHEDULE_SOURCE_STATUS_PATH = os.path.join('data', 'raw', 'schedule_source_statu
 PIPELINE_STATUS_PATH = os.path.join('data', 'raw', 'pipeline_status_latest.json')
 AVAILABILITY_STALE_HOURS = float(os.environ.get("AVAILABILITY_STALE_HOURS", "12"))
 STRICT_STARTUP_CHECKS = os.environ.get("STRICT_STARTUP_CHECKS", "1").strip().lower() in {"1", "true", "yes"}
+# Web/serve hosts should keep this off: player_projection_model.pkl is ~800MB.
+LOAD_PLAYER_MODEL = os.environ.get("LOAD_PLAYER_MODEL", "0").strip().lower() in {"1", "true", "yes"}
+SERVE_PROFILE = os.environ.get("SERVE_PROFILE", "full").strip().lower()  # full | web
 TEAM_CONFIDENCE_Z = float(os.environ.get("TEAM_CONFIDENCE_Z", "1.28"))
 PLAYER_CONFIDENCE_Z = float(os.environ.get("PLAYER_CONFIDENCE_Z", "1.28"))
 NEWS_MAX_AGE_DAYS = int(os.environ.get("NEWS_MAX_AGE_DAYS", "3"))
+_DEFAULT_INCLUDE_PLAYER_PROJECTION = SERVE_PROFILE != "web"
 
 baseline_model = None
 tree_model = None
@@ -69,7 +73,7 @@ if os.path.exists(CHAMPION_MODEL_PATH):
     except Exception:
         champion_model = None
 
-if os.path.exists(PLAYER_MODEL_PATH):
+if LOAD_PLAYER_MODEL and os.path.exists(PLAYER_MODEL_PATH):
     try:
         player_projection_artifact = joblib.load(PLAYER_MODEL_PATH)
     except Exception:
@@ -86,7 +90,7 @@ class TeamPredictionRequest(BaseModel):
     away_team_id: int
     game_id: Optional[str] = None
     model: Optional[str] = 'baseline'
-    include_player_projection: bool = True
+    include_player_projection: bool = _DEFAULT_INCLUDE_PLAYER_PROJECTION
     include_headlines: bool = True
 
 
@@ -1661,14 +1665,16 @@ def _data_quality_alerts(availability_status: Dict[str, object], monitoring_payl
 
 
 def _startup_required_paths():
-    return [
-        PROCESSED_DATA_PATH,
+    # Web/serve profile: only artifacts needed for team win-prob inference.
+    required = [
         UPCOMING_GAMES_PATH,
         INFERENCE_FEATURES_PATH,
-        MODEL_PATH,
-        TREE_MODEL_PATH,
-        PLAYER_MODEL_PATH,
     ]
+    if SERVE_PROFILE != "web":
+        required.extend([PROCESSED_DATA_PATH, MODEL_PATH, TREE_MODEL_PATH])
+    if LOAD_PLAYER_MODEL:
+        required.append(PLAYER_MODEL_PATH)
+    return required
 
 
 def _run_startup_checks():
@@ -1676,10 +1682,12 @@ def _run_startup_checks():
     model_loaded = any(m is not None for m in [baseline_model, tree_model, champion_model])
     if missing or not model_loaded:
         message = (
-            f"Startup checks failed. missing_paths={missing}; "
+            f"Startup checks failed. serve_profile={SERVE_PROFILE}; "
+            f"load_player_model={LOAD_PLAYER_MODEL}; missing_paths={missing}; "
             f"baseline_loaded={baseline_model is not None}; "
             f"tree_loaded={tree_model is not None}; "
-            f"champion_loaded={champion_model is not None}"
+            f"champion_loaded={champion_model is not None}; "
+            f"player_loaded={player_projection_artifact is not None}"
         )
         if STRICT_STARTUP_CHECKS:
             raise RuntimeError(message)
@@ -1706,6 +1714,14 @@ def health():
     pipeline = _load_pipeline_status()
     return {
         'status': 'ok',
+        'serve_profile': SERVE_PROFILE,
+        'load_player_model': LOAD_PLAYER_MODEL,
+        'team_models_loaded': {
+            'baseline': baseline_model is not None,
+            'tree': tree_model is not None,
+            'champion': champion_model is not None,
+        },
+        'player_projection_model_loaded': player_projection_artifact is not None,
         'pipeline_status_available': bool(pipeline.get("available", False)),
         'pipeline_last_run_id': pipeline.get("run_id"),
         'pipeline_last_status': pipeline.get("status"),
@@ -1735,10 +1751,15 @@ def features():
         upcoming_count = 0
 
     return {
+        'serve_profile': SERVE_PROFILE,
+        'load_player_model': LOAD_PLAYER_MODEL,
         'baseline_model_loaded': baseline_model is not None,
         'tree_model_loaded': tree_model is not None,
         'champion_model_loaded': champion_model is not None,
         'player_projection_model_loaded': player_projection_artifact is not None,
+        'player_projection_mode': (
+            'model' if player_projection_artifact is not None else 'heuristic_or_disabled'
+        ),
         'upcoming_games_count': int(upcoming_count),
         'inference_features_available': os.path.exists(INFERENCE_FEATURES_PATH),
         'baseline_features': baseline_features,
