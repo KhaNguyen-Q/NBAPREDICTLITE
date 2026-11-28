@@ -1,15 +1,15 @@
 {
-  "updated_at": "2026-04-05T01:54:33.832227+00:00",
+  "updated_at": "2026-11-26T02:31:21.756463+00:00",
   "entries": [
     {
       "model_name": "automl_challenger",
-      "entry_path": "models/registry/automl_challenger_20260405_015433.json",
-      "updated_at": "2026-04-05T01:54:33.832191+00:00"
+      "entry_path": "models/registry\\automl_challenger_20261126_023121.json",
+      "updated_at": "2026-11-26T02:31:21.756456+00:00"
     },
     {
       "model_name": "player_projection_model",
-      "entry_path": "models/registry/player_projection_model_20260405_015311.json",
-      "updated_at": "2026-04-05T01:53:11.270733+00:00"
+      "entry_path": "models/registry\\player_projection_model_20261126_023105.json",
+      "updated_at": "2026-11-26T02:31:05.403128+00:00"
     },
     {
       "model_name": "xgb_tree_model",

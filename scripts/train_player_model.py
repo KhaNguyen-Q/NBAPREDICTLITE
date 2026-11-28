@@ -7,7 +7,7 @@ import joblib
 
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 from sklearn.multioutput import MultiOutputRegressor
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.ensemble import HistGradientBoostingRegressor
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 if ROOT_DIR not in sys.path:
@@ -349,23 +349,23 @@ def train_player_model():
     y_test = test_df[TARGETS].astype(float)
     y_test_minutes = test_df['MIN'].astype(float)
 
-    minutes_model = RandomForestRegressor(
-        n_estimators=300,
+    # Compact GBDT instead of deep RandomForests (~800MB → low-MB artifacts).
+    gbdt_kwargs = dict(
+        max_depth=5,
+        learning_rate=0.05,
+        max_iter=200,
+        min_samples_leaf=20,
+        l2_regularization=0.1,
+        early_stopping=True,
+        validation_fraction=0.1,
+        n_iter_no_change=20,
         random_state=42,
-        n_jobs=1,
-        min_samples_leaf=2,
     )
+    minutes_model = HistGradientBoostingRegressor(**gbdt_kwargs)
     minutes_model.fit(X_train, y_train_minutes)
     pred_minutes = np.clip(minutes_model.predict(X_test), 0.0, 48.0)
 
-    rate_model = MultiOutputRegressor(
-        RandomForestRegressor(
-            n_estimators=300,
-            random_state=42,
-            n_jobs=1,
-            min_samples_leaf=2,
-        )
-    )
+    rate_model = MultiOutputRegressor(HistGradientBoostingRegressor(**gbdt_kwargs))
     rate_model.fit(X_train, y_train_rates)
     pred_rates = np.clip(rate_model.predict(X_test), 0.0, None)
     pred = pred_rates * pred_minutes.reshape(-1, 1)
@@ -393,7 +393,8 @@ def train_player_model():
     }
 
     artifact = {
-        'projection_version': 'two_stage_minutes_rates',
+        'projection_version': 'two_stage_minutes_rates_histgbdt',
+        'model_family': 'HistGradientBoostingRegressor',
         'minutes_model': minutes_model,
         'rate_model': rate_model,
         'feature_columns': BASE_FEATURES,
@@ -404,10 +405,12 @@ def train_player_model():
         'split': split_desc,
         'trained_at': pd.Timestamp.utcnow().isoformat(),
         'uncertainty': uncertainty,
+        'hyperparams': gbdt_kwargs,
     }
     os.makedirs(os.path.dirname(MODEL_PATH), exist_ok=True)
-    joblib.dump(artifact, MODEL_PATH)
-    print(f"Saved player projection model to {MODEL_PATH}")
+    joblib.dump(artifact, MODEL_PATH, compress=3)
+    model_mb = os.path.getsize(MODEL_PATH) / (1024 * 1024)
+    print(f"Saved player projection model to {MODEL_PATH} ({model_mb:.2f} MB)")
 
     registry_path = write_registry_entry(
         model_name="player_projection_model",
@@ -419,6 +422,7 @@ def train_player_model():
             "holdout_minutes": minutes_metrics,
             "holdout_by_target": metrics_by_target,
             "uncertainty": uncertainty,
+            "artifact_size_mb": round(model_mb, 3),
         },
         split_description=split_desc,
         extra={
@@ -426,7 +430,9 @@ def train_player_model():
             "test_rows": int(len(test_df)),
             "targets": TARGETS,
             "rate_targets": RATE_TARGETS,
-            "projection_version": "two_stage_minutes_rates",
+            "projection_version": "two_stage_minutes_rates_histgbdt",
+            "model_family": "HistGradientBoostingRegressor",
+            "artifact_size_mb": round(model_mb, 3),
         },
     )
     print(f"Wrote registry entry to {registry_path}")

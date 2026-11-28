@@ -1,0 +1,179 @@
+{
+  "model_name": "automl_challenger",
+  "model_path": "models/automl_challenger.pkl",
+  "task_type": "team_classification",
+  "dataset_path": "data/processed/games_with_features.csv",
+  "feature_count": 28,
+  "feature_columns": [
+    "SEASON_ID",
+    "GAME_ID",
+    "IS_AWAY",
+    "HOME",
+    "ADULT_ENTERTAINMENT_INDEX",
+    "pts_last5",
+    "pts_last10",
+    "reb_last5",
+    "reb_last10",
+    "ast_last5",
+    "ast_last10",
+    "fg_pct_last5",
+    "fg_pct_last10",
+    "fg3_pct_last5",
+    "fg3_pct_last10",
+    "ft_pct_last5",
+    "ft_pct_last10",
+    "plus_minus_last5",
+    "plus_minus_last10",
+    "REST_DAYS",
+    "TRAVEL_KM",
+    "TZ_DIFF",
+    "TRAVEL_DISTANCE",
+    "TIMEZONE_SHIFT",
+    "WIN_STREAK",
+    "INJURY_IMPACT",
+    "BACK_TO_BACK",
+    "fatigue_index"
+  ],
+  "metrics": {
+    "winner": "logreg_l2",
+    "winner_holdout": {
+      "accuracy": 0.6054971705739692,
+      "log_loss": 0.6591287413218715,
+      "brier_score": 0.23347640223100302,
+      "roc_auc": 0.6473408009619909
+    },
+    "leaderboard": [
+      {
+        "model_name": "logreg_l2",
+        "avg_metrics": {
+          "accuracy": 0.592868516584784,
+          "roc_auc": 0.6430263473245736,
+          "log_loss": 0.6637018317572652,
+          "brier_score": 0.23571930887198744
+        },
+        "score": 0.8051334170804576,
+        "fold_metrics": [
+          {
+            "accuracy": 0.5932616646348221,
+            "log_loss": 0.667008293601437,
+            "brier_score": 0.23721137421300972,
+            "roc_auc": 0.6293759420956334,
+            "fold": "fold_1_split_2023-02-04"
+          },
+          {
+            "accuracy": 0.6011310711909514,
+            "log_loss": 0.6608549427978568,
+            "brier_score": 0.23427480430955203,
+            "roc_auc": 0.6436812659922614,
+            "fold": "fold_2_split_2024-03-04"
+          },
+          {
+            "accuracy": 0.6056527590847914,
+            "log_loss": 0.6595320127282926,
+            "brier_score": 0.23368304904258294,
+            "roc_auc": 0.6459869567206038,
+            "fold": "fold_3_split_2025-03-20"
+          },
+          {
+            "accuracy": 0.5714285714285714,
+            "log_loss": 0.6674120779014745,
+            "brier_score": 0.23770800792280508,
+            "roc_auc": 0.6530612244897959,
+            "fold": "fold_4_split_2026-03-31"
+          }
+        ]
+      },
+      {
+        "model_name": "histgbdt",
+        "avg_metrics": {
+          "accuracy": 0.6208463287599564,
+          "roc_auc": 0.6296056837485773,
+          "log_loss": 0.6720052274455774,
+          "brier_score": 0.23827636056215826
+        },
+        "score": 0.8149710437828723,
+        "fold_metrics": [
+          {
+            "accuracy": 0.5768591377590602,
+            "log_loss": 0.6740369462443926,
+            "brier_score": 0.24060075075115153,
+            "roc_auc": 0.6090585872938199,
+            "fold": "fold_1_split_2023-02-04"
+          },
+          {
+            "accuracy": 0.5929807052561543,
+            "log_loss": 0.66722662241473,
+            "brier_score": 0.23731846611307483,
+            "roc_auc": 0.6295179366204844,
+            "fold": "fold_2_split_2024-03-04"
+          },
+          {
+            "accuracy": 0.5992597577388964,
+            "log_loss": 0.660112379963685,
+            "brier_score": 0.23396807762905328,
+            "roc_auc": 0.6471931498555149,
+            "fold": "fold_3_split_2025-03-20"
+          },
+          {
+            "accuracy": 0.7142857142857143,
+            "log_loss": 0.6866449611595024,
+            "brier_score": 0.2412181477553534,
+            "roc_auc": 0.6326530612244898,
+            "fold": "fold_4_split_2026-03-31"
+          }
+        ]
+      },
+      {
+        "model_name": "xgb_default",
+        "avg_metrics": {
+          "accuracy": 0.6158902510669577,
+          "roc_auc": 0.6319220747847081,
+          "log_loss": 0.6720784046816096,
+          "brier_score": 0.23922216519713402
+        },
+        "score": 0.81561170379989,
+        "fold_metrics": [
+          {
+            "accuracy": 0.5702094647013188,
+            "log_loss": 0.6862023369135557,
+            "brier_score": 0.24603720009326935,
+            "roc_auc": 0.5958118874535954,
+            "fold": "fold_1_split_2023-02-04"
+          },
+          {
+            "accuracy": 0.5828343313373253,
+            "log_loss": 0.6722359188472684,
+            "brier_score": 0.2396354377269745,
+            "roc_auc": 0.6216742653367731,
+            "fold": "fold_2_split_2024-03-04"
+          },
+          {
+            "accuracy": 0.5962314939434724,
+            "log_loss": 0.6644316182483548,
+            "brier_score": 0.2360488325357437,
+            "roc_auc": 0.636732758593362,
+            "fold": "fold_3_split_2025-03-20"
+          },
+          {
+            "accuracy": 0.7142857142857143,
+            "log_loss": 0.6654437447172595,
+            "brier_score": 0.23516719043254852,
+            "roc_auc": 0.673469387755102,
+            "fold": "fold_4_split_2026-03-31"
+          }
+        ]
+      }
+    ],
+    "artifact_size_mb": 0.003
+  },
+  "split": "time-based split at 2025-05-08",
+  "trained_at": "2026-11-26T02:31:21.755235+00:00",
+  "candidate_count": 3,
+  "xgboost_available": true,
+  "train_rows": 9858,
+  "test_rows": 2474,
+  "artifact_size_mb": 0.003,
+  "excluded_candidates": [
+    "rf_400"
+  ]
+}
