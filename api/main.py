@@ -42,7 +42,7 @@ SCHEDULE_SOURCE_STATUS_PATH = os.path.join('data', 'raw', 'schedule_source_statu
 PIPELINE_STATUS_PATH = os.path.join('data', 'raw', 'pipeline_status_latest.json')
 AVAILABILITY_STALE_HOURS = float(os.environ.get("AVAILABILITY_STALE_HOURS", "12"))
 STRICT_STARTUP_CHECKS = os.environ.get("STRICT_STARTUP_CHECKS", "1").strip().lower() in {"1", "true", "yes"}
-# Web/serve hosts should keep this off: player_projection_model.pkl is ~800MB.
+# Default off for web cold-start; slim HistGBM artifact is ~0.4MB if enabled.
 LOAD_PLAYER_MODEL = os.environ.get("LOAD_PLAYER_MODEL", "0").strip().lower() in {"1", "true", "yes"}
 SERVE_PROFILE = os.environ.get("SERVE_PROFILE", "full").strip().lower()  # full | web
 TEAM_CONFIDENCE_Z = float(os.environ.get("TEAM_CONFIDENCE_Z", "1.28"))

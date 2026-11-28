@@ -8,7 +8,7 @@ services:
       - "8000:8000"
     environment:
       - SERVE_PROFILE=web
-      - LOAD_PLAYER_MODEL=0
+      - LOAD_PLAYER_MODEL=1
       - STRICT_STARTUP_CHECKS=1
       - DATABASE_URL=postgresql://nba:nba@postgres:5432/nba
     volumes:

@@ -22,6 +22,8 @@ SERVE_FILES = [
     "models/xgb_tree_model.pkl",
     "models/champion_team_model.pkl",
     "models/champion_team_model_meta.json",
+    # Slim HistGBM two-stage player model (~0.4MB); enable with LOAD_PLAYER_MODEL=1.
+    "models/player_projection_model.pkl",
     "data/raw/upcoming_games.csv",
     "data/raw/injuries_latest.csv",
     "data/raw/injuries_raw.csv",
@@ -77,15 +79,14 @@ def export_bundle(output_dir: Path, include_optional: bool = True) -> dict:
         "copied": copied,
         "missing": missing,
         "excluded_by_design": [
-            "models/player_projection_model.pkl",
-            "models/automl_challenger.pkl",
+            "models/automl_challenger.pkl",  # training/promotion source; champion copy is enough to serve
             "models/lstm_sequence_model.pt",
             "models/ensemble_meta.pkl",
         ],
         "notes": [
             "Deploy this bundle onto the API host under the app root (or sync into the same relative paths).",
-            "Run API with SERVE_PROFILE=web LOAD_PLAYER_MODEL=0.",
-            "Player projections use heuristic fallback until a slim player model is added.",
+            "Run API with SERVE_PROFILE=web. Set LOAD_PLAYER_MODEL=1 to enable the slim HistGBM player artifact.",
+            "Player projections fall back to heuristic roster averages when the player model is not loaded.",
         ],
     }
     manifest_path = output_dir / "serve_bundle_manifest.json"

@@ -5,18 +5,18 @@ This project splits work the way production stat sites do:
 | Layer | Where it runs | What it does |
 |-------|---------------|--------------|
 | **Batch / heavy lift** | Local machine, CI, or `scheduler` container | Ingest logs, build features, train/promote team models, export a slim serve bundle |
-| **Fast serve refresh** | `PIPELINE_PROFILE=fast` job (hourly / pre-slate) | Schedule + injuries + inference features only — no retrain, no 800MB player model |
-| **Fast layer (API)** | Render / Railway / Fly / any container host | Load small team pickles + precomputed CSVs; answer `/predict/team` in ms |
+| **Fast serve refresh** | `PIPELINE_PROFILE=fast` job (hourly / pre-slate) | Schedule + injuries + inference features only — no full historical scrape/retrain |
+| **Fast layer (API)** | Render / Railway / Fly / any container host | Load small team/player pickles + precomputed CSVs; answer `/predict/team` in ms |
 | **UI** | Streamlit Community Cloud | Thin client; calls `API_URL`; no model load |
 
 ```text
-[Nightly full pipeline] ---> models/*.pkl (team) + data/processed/*
+[Nightly full pipeline] ---> models/*.pkl (team + slim player) + data/processed/*
          |                          |
          v                          v
-[scripts/export_serve_bundle.py] --> serve_bundle/  (~tens of MB, not ~800MB)
+[scripts/export_serve_bundle.py] --> serve_bundle/  (~tens of MB)
          |
          v
-[API host: SERVE_PROFILE=web, LOAD_PLAYER_MODEL=0]
+[API host: SERVE_PROFILE=web, optional LOAD_PLAYER_MODEL=1]
          ^
          |  HTTPS
 [Streamlit Community Cloud: streamlit_app.py]
@@ -25,9 +25,9 @@ This project splits work the way production stat sites do:
 ## Why this is hostable
 
 - Team models (`logistic_baseline.pkl`, `xgb_tree_model.pkl`, champion) are tiny.
-- The ~801MB `player_projection_model.pkl` is **not** loaded on the web API (`LOAD_PLAYER_MODEL=0`).
-- Player projections (if toggled on) use the existing **heuristic** roster path until a slim model exists.
-- Streamlit Cloud never installs torch / xgboost / nba-api.
+- Player projection uses **HistGradientBoosting** (two-stage minutes × rates), ~**0.4 MB** (was ~801 MB RandomForest).
+- AutoML challenger no longer trains unconstrained RF; winner is typically logreg/XGB/HistGBM at **&lt;1 MB** (was ~94 MB RF).
+- Streamlit Cloud never installs torch / nba-api; API serve image uses `requirements-serve.txt`.
 
 ## 1. Batch jobs (heavy lift)
 
@@ -61,13 +61,14 @@ Runtime env (required):
 
 ```text
 SERVE_PROFILE=web
-LOAD_PLAYER_MODEL=0
+LOAD_PLAYER_MODEL=1
 STRICT_STARTUP_CHECKS=1
 ```
 
 Sync `serve_bundle/` contents onto the host so these paths exist under the app root:
 
-- `models/logistic_baseline.pkl`, `models/xgb_tree_model.pkl` (and champion if used)
+- `models/logistic_baseline.pkl`, `models/xgb_tree_model.pkl`, `models/champion_team_model.pkl`
+- `models/player_projection_model.pkl` (~0.4 MB HistGBM; optional via `LOAD_PLAYER_MODEL`)
 - `data/raw/upcoming_games.csv`
 - `data/processed/upcoming_inference_features.csv`
 - plus injuries / players / reports listed in `scripts/export_serve_bundle.py`
@@ -101,15 +102,22 @@ docker compose up --build api streamlit
 docker compose up -d scheduler
 ```
 
-API defaults to web serve profile (no player model load). Toggle “Include Player Projection (heuristic)” in the UI if you want roster averages.
+API defaults to web serve profile. Set `LOAD_PLAYER_MODEL=1` to load the slim HistGBM player artifact; otherwise projections use the heuristic roster path.
 
-## 5. Later: slim player projections
+## 5. Model size notes (after shrink)
 
-When you reintroduce player projections on the web host:
+| Artifact | Before | After | Technique |
+|----------|--------|-------|-----------|
+| `player_projection_model.pkl` | ~801 MB (4× RF300 deep) | ~0.4 MB | HistGBM depth=5, early stopping |
+| `automl_challenger.pkl` | ~94 MB (RF400) | &lt;1 MB | Drop RF; logreg / HistGBM / XGB |
 
-1. Retrain with a compact model (e.g. HistGradientBoosting / small XGBoost), target **&lt;25MB**.
-2. Set `LOAD_PLAYER_MODEL=1` only after the new artifact is in the serve bundle.
-3. Keep the heuristic path as fallback (already wired in `api/main.py`).
+Retrain locally:
+
+```bash
+python scripts/train_player_model.py
+python scripts/train_automl_challenger.py
+python scripts/model_promotion.py
+```
 
 ## File map
 

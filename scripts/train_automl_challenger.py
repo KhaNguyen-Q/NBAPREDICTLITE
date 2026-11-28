@@ -5,7 +5,7 @@ from copy import deepcopy
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
@@ -49,26 +49,39 @@ def load_data(path=PROCESSED_PATH):
 
 
 def candidate_models():
+    # Prefer compact models only — unconstrained RF (~94MB) is excluded by design.
     candidates = {
         "logreg_l2": Pipeline([
             ("imputer", SimpleImputer(strategy="median")),
             ("scaler", StandardScaler()),
             ("model", LogisticRegression(max_iter=4000, C=1.0, random_state=42)),
         ]),
-        "rf_400": Pipeline([
+        "histgbdt": Pipeline([
             ("imputer", SimpleImputer(strategy="median")),
-            ("model", RandomForestClassifier(n_estimators=400, min_samples_leaf=2, random_state=42, n_jobs=1)),
+            ("model", HistGradientBoostingClassifier(
+                max_depth=5,
+                learning_rate=0.05,
+                max_iter=200,
+                min_samples_leaf=20,
+                l2_regularization=0.1,
+                early_stopping=True,
+                validation_fraction=0.1,
+                n_iter_no_change=20,
+                random_state=42,
+            )),
         ]),
     }
     if HAS_XGB:
         candidates["xgb_default"] = Pipeline([
             ("imputer", SimpleImputer(strategy="median")),
             ("model", XGBClassifier(
-                n_estimators=300,
-                max_depth=6,
+                n_estimators=200,
+                max_depth=4,
                 learning_rate=0.05,
                 subsample=0.9,
                 colsample_bytree=0.9,
+                min_child_weight=5,
+                reg_lambda=1.0,
                 eval_metric="logloss",
                 n_jobs=1,
                 random_state=42,
@@ -170,8 +183,9 @@ def run_automl_challenger():
         "trained_at": pd.Timestamp.utcnow().isoformat(),
     }
     os.makedirs(os.path.dirname(MODEL_PATH), exist_ok=True)
-    joblib.dump(artifact, MODEL_PATH)
-    print(f"Saved AutoML challenger model to {MODEL_PATH}")
+    joblib.dump(artifact, MODEL_PATH, compress=3)
+    model_mb = os.path.getsize(MODEL_PATH) / (1024 * 1024)
+    print(f"Saved AutoML challenger model to {MODEL_PATH} ({model_mb:.2f} MB)")
 
     registry_path = write_registry_entry(
         model_name="automl_challenger",
@@ -183,6 +197,7 @@ def run_automl_challenger():
             "winner": winner_name,
             "winner_holdout": holdout,
             "leaderboard": leaderboard,
+            "artifact_size_mb": round(model_mb, 3),
         },
         split_description=split_desc,
         extra={
@@ -190,6 +205,8 @@ def run_automl_challenger():
             "xgboost_available": HAS_XGB,
             "train_rows": int(len(X_train)),
             "test_rows": int(len(X_test)),
+            "artifact_size_mb": round(model_mb, 3),
+            "excluded_candidates": ["rf_400"],
         },
     )
     print(f"Wrote registry entry to {registry_path}")

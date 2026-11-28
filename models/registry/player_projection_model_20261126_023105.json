@@ -1,0 +1,81 @@
+{
+  "model_name": "player_projection_model",
+  "model_path": "models/player_projection_model.pkl",
+  "task_type": "player_regression",
+  "dataset_path": "data/raw/player_game_logs_raw.csv",
+  "feature_count": 27,
+  "feature_columns": [
+    "MIN_LAST5",
+    "PTS_LAST5",
+    "REB_LAST5",
+    "AST_LAST5",
+    "MIN_LAST10",
+    "PTS_LAST10",
+    "REB_LAST10",
+    "AST_LAST10",
+    "FG_PCT_LAST10",
+    "FG3_PCT_LAST10",
+    "FT_PCT_LAST10",
+    "HOME",
+    "REST_DAYS",
+    "INJURY_SEVERITY",
+    "GAME_NUMBER",
+    "OPP_DEF_PTS_ALLOWED_30",
+    "OPP_DEF_REB_ALLOWED_30",
+    "OPP_DEF_AST_ALLOWED_30",
+    "OPP_PACE_30",
+    "VEGAS_IMPLIED_TEAM_TOTAL_10",
+    "MIN_ROLE_SHARE",
+    "TEAM_ABSENT_SEVERITY",
+    "TEAM_ABSENT_COUNT",
+    "OPP_VS_GUARD_AST_ALLOWED_30",
+    "OPP_VS_BIG_REB_ALLOWED_30",
+    "PLAYER_ROLE_GUARD_SCORE",
+    "PLAYER_ROLE_BIG_SCORE"
+  ],
+  "metrics": {
+    "holdout_minutes": {
+      "mae": 4.955474665093463,
+      "rmse": 6.272224938851682
+    },
+    "holdout_by_target": {
+      "PTS": {
+        "mae": 4.679070377869357,
+        "rmse": 6.1247577275775384
+      },
+      "REB": {
+        "mae": 1.9053304038578565,
+        "rmse": 2.484288611031305
+      },
+      "AST": {
+        "mae": 1.390127077708789,
+        "rmse": 1.8938291217568097
+      }
+    },
+    "uncertainty": {
+      "z_value": 1.28,
+      "minutes_rmse": 6.272224938851682,
+      "PTS_rmse": 6.1247577275775384,
+      "REB_rmse": 2.484288611031305,
+      "AST_rmse": 1.8938291217568097
+    },
+    "artifact_size_mb": 0.373
+  },
+  "split": "time-based split at 2026-03-01",
+  "trained_at": "2026-11-26T02:31:05.401335+00:00",
+  "train_rows": 18313,
+  "test_rows": 5107,
+  "targets": [
+    "PTS",
+    "REB",
+    "AST"
+  ],
+  "rate_targets": [
+    "PTS_PER_MIN",
+    "REB_PER_MIN",
+    "AST_PER_MIN"
+  ],
+  "projection_version": "two_stage_minutes_rates_histgbdt",
+  "model_family": "HistGradientBoostingRegressor",
+  "artifact_size_mb": 0.373
+}
