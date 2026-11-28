@@ -1,4 +1,4 @@
-# Hybrid Deploy Guide (Streamlit Cloud + Slim API)
+# Three-Surface Deploy Guide (API + React + Streamlit Ops)
 
 This project splits work the way production stat sites do:
 
@@ -7,7 +7,8 @@ This project splits work the way production stat sites do:
 | **Batch / heavy lift** | Local machine, CI, or `scheduler` container | Ingest logs, build features, train/promote team models, export a slim serve bundle |
 | **Fast serve refresh** | `PIPELINE_PROFILE=fast` job (hourly / pre-slate) | Schedule + injuries + inference features only — no full historical scrape/retrain |
 | **Fast layer (API)** | Render / Railway / Fly / any container host | Load small team/player pickles + precomputed CSVs; answer `/predict/team` in ms |
-| **UI** | Streamlit Community Cloud | Thin client; calls `API_URL`; no model load |
+| **Public UI** | Vercel (or any static host) | React app in `frontend/`; calls `VITE_API_URL` |
+| **Ops UI** | Streamlit Community Cloud | Monitoring, pipeline, smoke, calibration; calls `API_URL` |
 
 ```text
 [Nightly full pipeline] ---> models/*.pkl (team + slim player) + data/processed/*
@@ -16,10 +17,14 @@ This project splits work the way production stat sites do:
 [scripts/export_serve_bundle.py] --> serve_bundle/  (~tens of MB)
          |
          v
-[API host: SERVE_PROFILE=web, optional LOAD_PLAYER_MODEL=1]
+[API host: Dockerfile.serve, SERVE_PROFILE=web, CORS_ORIGINS=...]
          ^
          |  HTTPS
-[Streamlit Community Cloud: streamlit_app.py]
+   +-----+------+
+   |            |
+[Vercel React]  [Streamlit Cloud ops]
+ frontend/       streamlit_app.py
+ VITE_API_URL    API_URL
 ```
 
 ## Why this is hostable
@@ -28,6 +33,9 @@ This project splits work the way production stat sites do:
 - Player projection uses **HistGradientBoosting** (two-stage minutes × rates), ~**0.4 MB** (was ~801 MB RandomForest).
 - AutoML challenger no longer trains unconstrained RF; winner is typically logreg/XGB/HistGBM at **&lt;1 MB** (was ~94 MB RF).
 - Streamlit Cloud never installs torch / nba-api; API serve image uses `requirements-serve.txt`.
+- The public React UI is a static Vite build — no model load in the browser.
+
+> **Note:** Cursor Cloud Agents were blocked for this repo because the GitHub App is not installed on the remote. Local development on `cursor/shrink-model-artifacts` is the supported path until the App is installed.
 
 ## 1. Batch jobs (heavy lift)
 
@@ -49,7 +57,7 @@ PIPELINE_MODE=once PIPELINE_PROFILE=fast python scripts/update_pipeline.py
 docker compose --profile refresh run --rm serve_refresh
 ```
 
-## 2. API host (fast layer)
+## 2. API host — Render (fast layer)
 
 Build the slim image:
 
@@ -57,13 +65,16 @@ Build the slim image:
 docker build -f Dockerfile.serve -t nba-api-serve .
 ```
 
-Runtime env (required):
+Runtime env (required / recommended):
 
 ```text
 SERVE_PROFILE=web
 LOAD_PLAYER_MODEL=1
 STRICT_STARTUP_CHECKS=1
+CORS_ORIGINS=https://YOUR-VERCEL-APP.vercel.app,http://localhost:5173,http://127.0.0.1:5173
 ```
+
+`CORS_ORIGINS` is a comma-separated allowlist consumed by `CORSMiddleware` in `api/main.py`. If unset, local Vite origins `http://localhost:5173` and `http://127.0.0.1:5173` are allowed by default. Add your Vercel production (and preview) origins in production.
 
 Sync `serve_bundle/` contents onto the host so these paths exist under the app root:
 
@@ -75,9 +86,29 @@ Sync `serve_bundle/` contents onto the host so these paths exist under the app r
 
 Expose HTTPS (Render/Railway/Fly). Example health check: `GET /health`.
 
-CORS: Streamlit Cloud calls your public API URL from the browser/server; if you hit CORS issues later, add an explicit allowlist middleware — Community Cloud server-side `requests` usually avoids browser CORS.
+Do **not** commit oversized artifacts such as legacy `models/automl_challenger.pkl` or a bloated `models/player_projection_model.pkl` into git — rebuild via training scripts / `export_serve_bundle.py`.
 
-## 3. Streamlit Community Cloud (UI)
+## 3. Public UI — Vercel (React)
+
+1. Root directory: `frontend`
+2. Build command: `npm run build`
+3. Output directory: `dist`
+4. Environment variable (build-time):
+
+```text
+VITE_API_URL=https://YOUR-API-HOST.example.com
+```
+
+See `frontend/README.md` and `frontend/.env.example`.
+
+Routes:
+
+- `/` — slate from `GET /upcoming-games`
+- `/game/:gameId` — detail from `POST /predict/team`
+
+Monitoring, pipeline status, smoke tests, and calibration are **not** in React — use Streamlit ops.
+
+## 4. Streamlit Community Cloud (ops / monitoring)
 
 1. Push this repo to GitHub.
 2. Create an app on [share.streamlit.io](https://share.streamlit.io):
@@ -92,9 +123,32 @@ API_URL = "https://YOUR-API-HOST.example.com"
 
 Or set env `API_URL` to the same value. The sidebar also lets you override the URL.
 
-Streamlit Cloud only needs: UI code, `config/nba_teams.json`, and the slim requirements. All predictions come from the API.
+Streamlit is the **ops** surface (monitoring, pipeline, smoke, calibration). The public product UI is the React app.
 
-## 4. Local parity
+## 5. Local smoke
+
+```bash
+# Terminal 1 — API
+uvicorn api.main:app --reload --host 127.0.0.1 --port 8000
+
+# Terminal 2 — public UI
+cd frontend
+cp .env.example .env   # if needed
+npm install
+npm run dev
+
+# Terminal 3 — ops UI (optional)
+streamlit run streamlit_app.py
+```
+
+Checks:
+
+1. `GET http://127.0.0.1:8000/health`
+2. Open http://localhost:5173 — slate loads
+3. Open a game — win probs, confidence drivers, player tables, advisory brief, explainability
+4. Streamlit sidebar still shows monitoring / pipeline / smoke
+
+Compose parity:
 
 ```bash
 docker compose up --build api streamlit
@@ -104,7 +158,7 @@ docker compose up -d scheduler
 
 API defaults to web serve profile. Set `LOAD_PLAYER_MODEL=1` to load the slim HistGBM player artifact; otherwise projections use the heuristic roster path.
 
-## 5. Model size notes (after shrink)
+## 6. Model size notes (after shrink)
 
 | Artifact | Before | After | Technique |
 |----------|--------|-------|-----------|
@@ -123,6 +177,10 @@ python scripts/model_promotion.py
 
 | File | Role |
 |------|------|
+| `frontend/` | Public Vite + React + TypeScript UI |
+| `frontend/.env.example` | `VITE_API_URL` |
+| `streamlit_app.py` | Ops / monitoring UI |
+| `api/main.py` | Shared FastAPI (+ `CORS_ORIGINS`) |
 | `requirements-streamlit.txt` | Streamlit Cloud |
 | `requirements-serve.txt` | API host |
 | `requirements-train.txt` | Local/CI batch + training |

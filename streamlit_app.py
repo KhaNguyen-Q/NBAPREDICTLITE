@@ -211,8 +211,8 @@ def calibration_summary(df, model_label):
 
 st.title("NBA Prediction Dashboard")
 st.caption(
-    "Team win probabilities via remote API. "
-    "Player projections use a lightweight heuristic until a slim model is published."
+    "Ops / monitoring surface (Streamlit). The public product UI is the React app in frontend/. "
+    "Team win probabilities via remote API; player projections use a lightweight heuristic when the slim model is not loaded."
 )
 
 teams = load_teams()
@@ -233,6 +233,7 @@ def load_upcoming_games(api_base):
 
 with st.sidebar:
     st.header("Controls")
+    st.caption("Ops / monitoring only — public slate & predictions live in the React frontend.")
     # Streamlit Community Cloud: set secrets API_URL (or env) to your hosted FastAPI base.
     default_api = os.getenv("API_URL", "http://127.0.0.1:8000")
     try:

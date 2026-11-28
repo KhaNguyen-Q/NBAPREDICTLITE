@@ -21,3 +21,9 @@ models/automl_challenger.pkl
 
 # exported web serve artifacts (rebuild via scripts/export_serve_bundle.py)
 serve_bundle/
+
+# frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.env
+frontend/.env.local
