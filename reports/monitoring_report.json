@@ -1,25 +1,25 @@
 {
-  "generated_at_utc": "2026-04-05T01:54:33.991797+00:00",
+  "generated_at_utc": "2026-11-28T19:22:37.091791+00:00",
   "freshness": {
     "upcoming_games": {
       "exists": true,
-      "age_hours": 0.19,
-      "modified_utc": "2026-04-05T01:43:27.396450+00:00"
+      "age_hours": 0.0,
+      "modified_utc": "2026-11-28T19:22:35.358301+00:00"
     },
     "inference_features": {
       "exists": true,
-      "age_hours": 0.1,
-      "modified_utc": "2026-04-05T01:48:20.610543+00:00"
+      "age_hours": 0.0,
+      "modified_utc": "2026-11-28T19:22:36.951367+00:00"
     },
     "injuries_latest": {
       "exists": true,
-      "age_hours": 0.18,
-      "modified_utc": "2026-04-05T01:43:28.824903+00:00"
+      "age_hours": 0.0,
+      "modified_utc": "2026-11-28T19:22:36.631621+00:00"
     },
     "processed_features": {
       "exists": true,
-      "age_hours": 0.1,
-      "modified_utc": "2026-04-05T01:48:19.800209+00:00"
+      "age_hours": 5705.1,
+      "modified_utc": "2026-04-05T02:16:28.566369+00:00"
     }
   },
   "drift": {

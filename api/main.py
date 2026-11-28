@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 import requests
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 try:
     import xgboost as xgb
@@ -23,6 +24,23 @@ except Exception:
 from scripts.team_utils import find_team_profile
 
 app = FastAPI(title='NBA Prediction API', version='0.1.0')
+
+_DEFAULT_CORS_ORIGINS = (
+    "http://localhost:5173,"
+    "http://127.0.0.1:5173"
+)
+_cors_origins = [
+    origin.strip()
+    for origin in os.environ.get("CORS_ORIGINS", _DEFAULT_CORS_ORIGINS).split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 MODEL_PATH = os.path.join('models', 'logistic_baseline.pkl')
 TREE_MODEL_PATH = os.path.join('models', 'xgb_tree_model.pkl')
