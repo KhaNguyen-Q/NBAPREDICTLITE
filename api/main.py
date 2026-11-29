@@ -22,6 +22,9 @@ except Exception:
     xgb = None
 
 from scripts.team_utils import find_team_profile
+from api.services.live_scores import get_live_games
+from api.services.player_photos import attach_photo_url, resolve_player_photo
+from api.services.standings import get_standings
 
 app = FastAPI(title='NBA Prediction API', version='0.1.0')
 
@@ -540,6 +543,7 @@ def _player_projection_for_team(team_id: int, team_row: pd.Series, game_date=Non
         player['projected_assists'] = round(base_ast * mult, 2)
 
     projections = sorted(projections, key=lambda x: x['projected_points'], reverse=True)
+    projections = [attach_photo_url(p) for p in projections]
     return {
         'players': projections,
         'projection_method': 'Heuristic availability-adjusted split of recent team averages; upgrade with player game logs for production player-level accuracy.',
@@ -1096,6 +1100,7 @@ def _model_based_player_projection(team_id: int, game_date=None, opponent_team_i
             p.pop(key, None)
 
     projections = sorted(projections, key=lambda x: x['projected_points'], reverse=True)
+    projections = [attach_photo_url(p) for p in projections]
     return {
         'players': projections,
         'projection_method': (
@@ -1172,6 +1177,7 @@ def _merged_player_projection_for_team(
         key=lambda x: float(x.get('projected_points', 0.0)),
         reverse=True
     )
+    merged_players = [attach_photo_url(p) for p in merged_players]
     return {
         'players': merged_players,
         'projection_method': (
@@ -1753,7 +1759,22 @@ def root():
         'service': app.title,
         'version': app.version,
         'status': 'ok',
-        'routes': ['/health', '/sample-features', '/features', '/monitoring', '/prediction-quality', '/pipeline-status', '/upcoming-games', '/predict', '/predict/sample', '/predict/team', '/docs'],
+        'routes': [
+            '/health',
+            '/sample-features',
+            '/features',
+            '/monitoring',
+            '/prediction-quality',
+            '/pipeline-status',
+            '/upcoming-games',
+            '/games/live',
+            '/standings',
+            '/players/{player_id}/photo',
+            '/predict',
+            '/predict/sample',
+            '/predict/team',
+            '/docs',
+        ],
     }
 
 
@@ -1839,6 +1860,40 @@ def pipeline_status():
 def upcoming_games(limit: int = 50):
     limit = max(1, min(int(limit), 300))
     return {'games': _upcoming_games_payload(limit=limit)}
+
+
+@app.get('/standings')
+def standings(conference: str = 'all'):
+    """Live NBA standings from ESPN public API (cached ~5–15 min)."""
+    try:
+        return get_standings(conference=conference)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f'Standings upstream failed: {exc}') from exc
+
+
+@app.get('/games/live')
+def games_live(date: Optional[str] = None):
+    """
+    Live / final / scheduled scoreboard from ESPN public API.
+    Cached ~2 minutes. Maps to prediction game ids when possible.
+    """
+    try:
+        return get_live_games(date=date)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f'Live scores upstream failed: {exc}') from exc
+
+
+@app.get('/players/{player_id}/photo')
+def player_photo(player_id: int):
+    """Resolve NBA CDN headshot URL for a PERSON_ID (no Google)."""
+    try:
+        return resolve_player_photo(player_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post('/predict')

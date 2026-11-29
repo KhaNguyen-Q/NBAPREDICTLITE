@@ -4,6 +4,7 @@ import { defaultModel, getApiBaseUrl, predictTeam } from '../api'
 import AppShell from '../components/AppShell'
 import LatestNewsWidget from '../components/LatestNewsWidget'
 import PageSkeleton from '../components/PageSkeleton'
+import PlayerPhoto from '../components/PlayerPhoto'
 import StandingsWidget from '../components/StandingsWidget'
 import TeamLogo from '../components/TeamLogo'
 import { confidenceBand, formatNumber, formatPct } from '../format'
@@ -148,10 +149,22 @@ function PlayerTable({
                 <tr key={`${player.player_name || 'p'}-${idx}`}>
                   {PLAYER_COLUMNS.map((col) => {
                     const raw = player[col.key]
-                    const isName =
-                      col.key === 'player_name' ||
-                      col.key === 'availability' ||
-                      col.key === 'injury_status'
+                    if (col.key === 'player_name') {
+                      return (
+                        <td key={col.key}>
+                          <span className="player-cell">
+                            <PlayerPhoto
+                              name={displayText(player.player_name, 'Player')}
+                              playerId={typeof player.player_id === 'number' ? player.player_id : undefined}
+                              photoUrl={typeof player.photo_url === 'string' ? player.photo_url : undefined}
+                              size={32}
+                            />
+                            <span>{displayText(raw, '—')}</span>
+                          </span>
+                        </td>
+                      )
+                    }
+                    const isName = col.key === 'availability' || col.key === 'injury_status'
                     return (
                       <td key={col.key}>
                         {isName ? displayText(raw, '—') : formatNumber(raw, 1)}

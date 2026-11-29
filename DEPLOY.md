@@ -103,8 +103,20 @@ See `frontend/README.md` and `frontend/.env.example`.
 
 Routes:
 
-- `/` — slate from `GET /upcoming-games`
+- `/` — slate from `GET /upcoming-games` + live strip from `GET /games/live` (poll every 2 min)
 - `/game/:gameId` — detail from `POST /predict/team`
+- Standings rail — `GET /standings?conference=east|west|all`
+- Player faces — NBA CDN via `photo_url` / `GET /players/{id}/photo` (PERSON_ID; never Google)
+
+### Live data upstream (ESPN public, no key)
+
+| Endpoint | Upstream | Cache TTL (env override) |
+|----------|----------|---------------------------|
+| `GET /standings` | `https://site.api.espn.com/apis/v2/sports/basketball/nba/standings` | ~10 min (`STANDINGS_TTL_SECONDS`) |
+| `GET /games/live` | `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard` | ~2 min (`LIVE_SCORES_TTL_SECONDS`) |
+| `GET /players/{id}/photo` | `https://cdn.nba.com/headshots/nba/latest/260x190/{PERSON_ID}.png` | resolved URL only |
+
+Optional env: `STANDINGS_PROVIDER=espn`, `LIVE_SCORES_PROVIDER=espn`, `NBA_HEADSHOT_URL_TEMPLATE`. Frontend animates score digits on change (tick/roll) after each poll.
 
 Monitoring, pipeline status, smoke tests, and calibration are **not** in React — use Streamlit ops.
 
@@ -144,9 +156,10 @@ streamlit run streamlit_app.py
 Checks:
 
 1. `GET http://127.0.0.1:8000/health`
-2. Open http://localhost:5173 — slate loads
-3. Open a game — win probs, confidence drivers, player tables, advisory brief, explainability
-4. Streamlit sidebar still shows monitoring / pipeline / smoke
+2. `GET /standings?conference=east` and `GET /games/live` return JSON
+3. Open http://localhost:5173 — slate + standings (no “sample standings” banner) + scores when available
+4. Open a game — win probs, confidence drivers, player tables with NBA headshots, advisory brief, explainability
+5. Streamlit sidebar still shows monitoring / pipeline / smoke
 
 Compose parity:
 
@@ -181,6 +194,7 @@ python scripts/model_promotion.py
 | `frontend/.env.example` | `VITE_API_URL` |
 | `streamlit_app.py` | Ops / monitoring UI |
 | `api/main.py` | Shared FastAPI (+ `CORS_ORIGINS`) |
+| `api/services/` | ESPN standings/scores + NBA CDN photo helpers |
 | `requirements-streamlit.txt` | Streamlit Cloud |
 | `requirements-serve.txt` | API host |
 | `requirements-train.txt` | Local/CI batch + training |
