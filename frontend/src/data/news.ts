@@ -5,7 +5,7 @@ export interface NewsItem {
   url: string
   /** Team abbr for logo/avatar fallback */
   teamAbbr?: string
-  /** Optional ESPN player headshot id */
+  /** NBA PERSON_ID for CDN headshot */
   playerId?: number
 }
 
@@ -17,7 +17,7 @@ export const LATEST_NEWS: NewsItem[] = [
     date: '2026-11-28',
     url: 'https://www.nba.com/news',
     teamAbbr: 'ORL',
-    playerId: 4278073,
+    playerId: 1630532,
   },
   {
     id: '2',
@@ -25,7 +25,7 @@ export const LATEST_NEWS: NewsItem[] = [
     date: '2026-11-28',
     url: 'https://www.espn.com/nba/',
     teamAbbr: 'PHI',
-    playerId: 4432166,
+    playerId: 1630178,
   },
   {
     id: '3',
@@ -33,7 +33,7 @@ export const LATEST_NEWS: NewsItem[] = [
     date: '2026-11-27',
     url: 'https://www.nba.com/stats',
     teamAbbr: 'OKC',
-    playerId: 4278508,
+    playerId: 1631114,
   },
   {
     id: '4',
@@ -41,7 +41,7 @@ export const LATEST_NEWS: NewsItem[] = [
     date: '2026-11-27',
     url: 'https://www.espn.com/nba/injuries',
     teamAbbr: 'LAL',
-    playerId: 1966,
+    playerId: 2544,
   },
   {
     id: '5',

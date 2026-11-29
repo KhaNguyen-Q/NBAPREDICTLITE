@@ -13,6 +13,74 @@ export interface UpcomingGamesResponse {
   games: UpcomingGame[]
 }
 
+export type LiveGameStatus = 'live' | 'final' | 'scheduled'
+
+export interface LiveGameSide {
+  team_id?: number | null
+  abbrev?: string | null
+  name?: string | null
+  score?: number | null
+}
+
+export interface LiveGame {
+  espn_event_id?: string
+  game_id: string
+  prediction_game_id?: string | null
+  game_date?: string | null
+  start_time?: string | null
+  status: LiveGameStatus | string
+  status_detail?: string | null
+  period?: number | null
+  clock?: string | null
+  home_score?: number | null
+  away_score?: number | null
+  home_team_id?: number | null
+  away_team_id?: number | null
+  home_team_abbr?: string | null
+  away_team_abbr?: string | null
+  home?: LiveGameSide
+  away?: LiveGameSide
+}
+
+export interface LiveGamesResponse {
+  provider?: string
+  cache_ttl_seconds?: number
+  polled_at?: string
+  date?: string | null
+  games: LiveGame[]
+  count?: number
+  live_count?: number
+}
+
+export interface StandingTeam {
+  abbrev: string
+  name: string
+  w: number
+  l: number
+  pct: number
+  gb: number
+  conference?: string
+  team_id?: number | null
+  logo_url?: string | null
+  seed?: number | null
+}
+
+export interface StandingsResponse {
+  conference: string
+  provider?: string
+  cache_ttl_seconds?: number
+  teams: StandingTeam[]
+  count?: number
+}
+
+export interface PlayerPhotoResponse {
+  player_id: number
+  player_name?: string | null
+  photo_url: string
+  provider?: string
+  source?: string
+}
+
 export interface TeamPredictionRequest {
   home_team_id: number
   away_team_id: number
@@ -51,7 +119,9 @@ export interface ExplainBlock {
 }
 
 export interface PlayerProjection {
+  player_id?: number | null
   player_name?: string
+  photo_url?: string | null
   projection_source?: string
   availability?: string
   injury_status?: string

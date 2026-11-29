@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { fetchStandings } from '../api'
 import {
-  FALLBACK_STANDINGS,
   formatPct,
   gamesBehind,
   rankedStandings,
@@ -11,13 +11,55 @@ import TeamLogo from './TeamLogo'
 
 type ConfFilter = 'East' | 'West' | 'All'
 
+function confToApi(conf: ConfFilter): 'east' | 'west' | 'all' {
+  if (conf === 'East') return 'east'
+  if (conf === 'West') return 'west'
+  return 'all'
+}
+
 export default function StandingsWidget({ rows }: { rows?: StandingRow[] }) {
   const [conf, setConf] = useState<ConfFilter>('East')
-  const source = rows?.length ? rows : FALLBACK_STANDINGS
+  const [apiRows, setApiRows] = useState<StandingRow[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(!rows?.length)
+
+  useEffect(() => {
+    if (rows?.length) {
+      setLoading(false)
+      return
+    }
+    let cancelled = false
+    setLoading(true)
+    fetchStandings('all')
+      .then((payload) => {
+        if (cancelled) return
+        const mapped: StandingRow[] = (payload.teams || []).map((t) => ({
+          abbr: t.abbrev,
+          wins: t.w,
+          losses: t.l,
+          conference: (t.conference === 'West' ? 'West' : 'East') as StandingRow['conference'],
+        }))
+        setApiRows(mapped)
+        setError(null)
+      })
+      .catch((err: Error) => {
+        if (cancelled) return
+        setApiRows(null)
+        setError(err.message || 'Standings unavailable')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [rows])
+
+  const live = Boolean(rows?.length || (apiRows && apiRows.length > 0 && !error))
+  const source = rows?.length ? rows : apiRows || []
   const ranked = useMemo(() => rankedStandings(source, conf), [source, conf])
   const leader = ranked[0]
-  const confLabel =
-    conf === 'East' ? 'Eastern' : conf === 'West' ? 'Western' : 'NBA'
+  const confLabel = conf === 'East' ? 'Eastern' : conf === 'West' ? 'Western' : 'NBA'
 
   return (
     <section className="rail-card widget-card standings-widget" aria-label="NBA Standings">
@@ -40,41 +82,47 @@ export default function StandingsWidget({ rows }: { rows?: StandingRow[] }) {
       </div>
 
       <div className="standings-table-wrap">
-        <table className="standings-table">
-          <thead>
-            <tr>
-              <th className="col-rank" />
-              <th className="col-team">{confLabel}</th>
-              <th>W</th>
-              <th>L</th>
-              <th>PCT</th>
-              <th>GB</th>
-            </tr>
-          </thead>
-          <tbody>
-            {ranked.map((row, idx) => {
-              const meta = getTeamMeta(row.abbr)
-              const gb = leader ? gamesBehind(leader, row) : 0
-              return (
-                <tr key={row.abbr}>
-                  <td className="col-rank muted-cell">{idx + 1}</td>
-                  <td className="col-team">
-                    <span className="standings-team">
-                      <TeamLogo abbr={meta.abbr} teamId={meta.teamId} size="sm" />
-                      <span>{meta.name}</span>
-                    </span>
-                  </td>
-                  <td>{row.wins}</td>
-                  <td>{row.losses}</td>
-                  <td>{formatPct(row.wins, row.losses)}</td>
-                  <td>{idx === 0 ? '—' : gb.toFixed(1)}</td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+        {loading && <p className="rail-meta">Loading standings…</p>}
+        {!loading && error && !live && (
+          <p className="rail-meta status error">Standings unavailable</p>
+        )}
+        {!loading && live && (
+          <table className="standings-table">
+            <thead>
+              <tr>
+                <th className="col-rank" />
+                <th className="col-team">{confLabel}</th>
+                <th>W</th>
+                <th>L</th>
+                <th>PCT</th>
+                <th>GB</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ranked.map((row, idx) => {
+                const meta = getTeamMeta(row.abbr)
+                const gb = leader ? gamesBehind(leader, row) : 0
+                return (
+                  <tr key={row.abbr}>
+                    <td className="col-rank muted-cell">{idx + 1}</td>
+                    <td className="col-team">
+                      <span className="standings-team">
+                        <TeamLogo abbr={meta.abbr} teamId={meta.teamId} size="sm" />
+                        <span>{meta.name}</span>
+                      </span>
+                    </td>
+                    <td>{row.wins}</td>
+                    <td>{row.losses}</td>
+                    <td>{formatPct(row.wins, row.losses)}</td>
+                    <td>{idx === 0 ? '—' : gb.toFixed(1)}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        )}
       </div>
-      <p className="rail-meta">Sample standings · swap when API lands</p>
+      {live && <p className="rail-meta">Live standings · {confToApi(conf)}</p>}
     </section>
   )
 }

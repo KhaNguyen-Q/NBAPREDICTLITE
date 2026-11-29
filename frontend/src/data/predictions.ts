@@ -5,8 +5,10 @@ export interface PlayerPrediction {
   statLine: string
   overOdds: string
   underOdds: string
-  /** Optional ESPN headshot id */
+  /** NBA PERSON_ID for CDN headshot */
   playerId?: number
+  /** Backend-resolved photo URL when available */
+  photoUrl?: string
   /** Game used when navigating to GameDetail */
   gameId?: string
   homeTeamId?: number
@@ -21,7 +23,7 @@ export const SAMPLE_PLAYER_PREDICTIONS: PlayerPrediction[] = [
     statLine: '24.5 Points',
     overOdds: 'O -112',
     underOdds: 'U -108',
-    playerId: 4432166,
+    playerId: 1630178,
   },
   {
     id: 'p2',
@@ -30,7 +32,7 @@ export const SAMPLE_PLAYER_PREDICTIONS: PlayerPrediction[] = [
     statLine: '0.5 Blocks',
     overOdds: 'O +133',
     underOdds: 'U -156',
-    playerId: 4433134,
+    playerId: 1630532,
   },
   {
     id: 'p3',
@@ -39,7 +41,7 @@ export const SAMPLE_PLAYER_PREDICTIONS: PlayerPrediction[] = [
     statLine: '8.5 Assists',
     overOdds: 'O -108',
     underOdds: 'U +100',
-    playerId: 4432166,
+    playerId: 1630595,
   },
   {
     id: 'p4',
@@ -48,7 +50,7 @@ export const SAMPLE_PLAYER_PREDICTIONS: PlayerPrediction[] = [
     statLine: '4.5 Rebounds',
     overOdds: 'O +113',
     underOdds: 'U -120',
-    playerId: 4432821,
+    playerId: 1631114,
   },
   {
     id: 'p5',
@@ -57,6 +59,6 @@ export const SAMPLE_PLAYER_PREDICTIONS: PlayerPrediction[] = [
     statLine: '4.5 Assists',
     overOdds: 'O +120',
     underOdds: 'U -122',
-    playerId: 4395651,
+    playerId: 1629632,
   },
 ]
