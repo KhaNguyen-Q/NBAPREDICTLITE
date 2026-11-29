@@ -1,5 +1,8 @@
 import type {
+  LiveGamesResponse,
   ModelChoice,
+  PlayerPhotoResponse,
+  StandingsResponse,
   TeamPredictionRequest,
   TeamPredictionResponse,
   UpcomingGamesResponse,
@@ -44,6 +47,19 @@ export function getApiBaseUrl(): string {
 
 export function fetchUpcomingGames(limit = 50): Promise<UpcomingGamesResponse> {
   return requestJson<UpcomingGamesResponse>(`/upcoming-games?limit=${limit}`)
+}
+
+export function fetchStandings(conference: 'east' | 'west' | 'all' = 'all'): Promise<StandingsResponse> {
+  return requestJson<StandingsResponse>(`/standings?conference=${conference}`)
+}
+
+export function fetchLiveGames(date?: string): Promise<LiveGamesResponse> {
+  const q = date ? `?date=${encodeURIComponent(date)}` : ''
+  return requestJson<LiveGamesResponse>(`/games/live${q}`)
+}
+
+export function fetchPlayerPhoto(playerId: number): Promise<PlayerPhotoResponse> {
+  return requestJson<PlayerPhotoResponse>(`/players/${playerId}/photo`)
 }
 
 export function predictTeam(payload: TeamPredictionRequest): Promise<TeamPredictionResponse> {

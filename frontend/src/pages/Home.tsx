@@ -1,20 +1,32 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { defaultModel, fetchUpcomingGames, getApiBaseUrl } from '../api'
+import { defaultModel, fetchLiveGames, fetchUpcomingGames, getApiBaseUrl } from '../api'
 import AppShell from '../components/AppShell'
 import LatestNewsWidget from '../components/LatestNewsWidget'
 import PageSkeleton from '../components/PageSkeleton'
 import StandingsWidget from '../components/StandingsWidget'
 import TeamLogo from '../components/TeamLogo'
+import TickScore from '../components/TickScore'
 import TopPredictionsWidget from '../components/TopPredictionsWidget'
 import { withMinDuration } from '../lib/minDuration'
 import { displayTeamName, getTeamMeta } from '../teams'
-import type { ModelChoice, UpcomingGame } from '../types'
+import type { LiveGame, ModelChoice, UpcomingGame } from '../types'
 
 type SubNav = 'schedule' | 'today'
 
+const LIVE_POLL_MS = 2 * 60 * 1000
+
+function gameLinkFromIds(
+  gameId: string,
+  homeTeamId: number,
+  awayTeamId: number,
+  model: ModelChoice,
+) {
+  return `/game/${encodeURIComponent(gameId)}?home=${homeTeamId}&away=${awayTeamId}&model=${model}`
+}
+
 function gameLink(game: UpcomingGame, model: ModelChoice) {
-  return `/game/${encodeURIComponent(game.game_id)}?home=${game.home_team_id}&away=${game.away_team_id}&model=${model}`
+  return gameLinkFromIds(game.game_id, game.home_team_id, game.away_team_id, model)
 }
 
 function formatShortDate(iso: string) {
@@ -34,10 +46,31 @@ function isToday(iso: string) {
   )
 }
 
-function ScoreMiniCard({ game, model }: { game: UpcomingGame; model: ModelChoice }) {
-  const away = getTeamMeta(game.away_team_abbr || game.away_team_id)
-  const home = getTeamMeta(game.home_team_abbr || game.home_team_id)
-  const liveToday = isToday(game.game_date)
+function liveStatusLabel(game: LiveGame): string {
+  const status = String(game.status || '').toLowerCase()
+  if (status === 'live') {
+    const period = game.period ? `Q${game.period}` : 'Live'
+    const clock = game.clock && game.clock !== '0.0' ? ` ${game.clock}` : ''
+    return `${period}${clock}`.trim()
+  }
+  if (status === 'final') return 'Final'
+  return game.status_detail || (game.game_date ? formatShortDate(game.game_date) : 'Scheduled')
+}
+
+function ScoreMiniCard({
+  game,
+  model,
+  live,
+}: {
+  game: UpcomingGame
+  model: ModelChoice
+  live?: LiveGame | null
+}) {
+  const away = getTeamMeta(live?.away_team_abbr || game.away_team_abbr || game.away_team_id)
+  const home = getTeamMeta(live?.home_team_abbr || game.home_team_abbr || game.home_team_id)
+  const status = String(live?.status || '').toLowerCase()
+  const showScores = status === 'live' || status === 'final'
+  const footLabel = live ? liveStatusLabel(live) : isToday(game.game_date) ? 'Today' : formatShortDate(game.game_date)
 
   return (
     <Link className="score-card" to={gameLink(game, model)}>
@@ -46,22 +79,30 @@ function ScoreMiniCard({ game, model }: { game: UpcomingGame; model: ModelChoice
           <TeamLogo abbr={away.abbr} teamId={away.teamId} size="sm" />
           <span>{away.abbr}</span>
         </span>
-        <span className="score-num" aria-hidden>
-          ·
-        </span>
+        {showScores ? (
+          <TickScore value={live?.away_score} />
+        ) : (
+          <span className="score-num" aria-hidden>
+            ·
+          </span>
+        )}
       </div>
       <div className="score-half" style={{ background: home.primary }}>
         <span className="score-team">
           <TeamLogo abbr={home.abbr} teamId={home.teamId} size="sm" />
           <span>{home.abbr}</span>
         </span>
-        <span className="score-num" aria-hidden>
-          ·
-        </span>
+        {showScores ? (
+          <TickScore value={live?.home_score} />
+        ) : (
+          <span className="score-num" aria-hidden>
+            ·
+          </span>
+        )}
       </div>
       <div className="score-foot">
-        <span className={liveToday ? 'live-dot' : 'sched-dot'}>
-          {liveToday ? 'Today' : formatShortDate(game.game_date)}
+        <span className={status === 'live' ? 'live-dot' : status === 'final' ? 'sched-dot' : isToday(game.game_date) ? 'live-dot' : 'sched-dot'}>
+          {footLabel}
         </span>
         <span className="league">NBA</span>
       </div>
@@ -69,10 +110,57 @@ function ScoreMiniCard({ game, model }: { game: UpcomingGame; model: ModelChoice
   )
 }
 
-function GameRow({ game, model }: { game: UpcomingGame; model: ModelChoice }) {
+function LiveScoreCard({ game, model }: { game: LiveGame; model: ModelChoice }) {
   const away = getTeamMeta(game.away_team_abbr || game.away_team_id)
   const home = getTeamMeta(game.home_team_abbr || game.home_team_id)
+  const status = String(game.status || '').toLowerCase()
+  const showScores = status === 'live' || status === 'final'
+  const canLink =
+    game.game_id &&
+    Number(game.home_team_id) > 0 &&
+    Number(game.away_team_id) > 0
+  const to = canLink
+    ? gameLinkFromIds(String(game.prediction_game_id || game.game_id), Number(game.home_team_id), Number(game.away_team_id), model)
+    : '/'
+
+  return (
+    <Link className="score-card" to={to}>
+      <div className="score-half" style={{ background: away.primary }}>
+        <span className="score-team">
+          <TeamLogo abbr={away.abbr} teamId={away.teamId} size="sm" />
+          <span>{away.abbr}</span>
+        </span>
+        {showScores ? <TickScore value={game.away_score} /> : <span className="score-num" aria-hidden>·</span>}
+      </div>
+      <div className="score-half" style={{ background: home.primary }}>
+        <span className="score-team">
+          <TeamLogo abbr={home.abbr} teamId={home.teamId} size="sm" />
+          <span>{home.abbr}</span>
+        </span>
+        {showScores ? <TickScore value={game.home_score} /> : <span className="score-num" aria-hidden>·</span>}
+      </div>
+      <div className="score-foot">
+        <span className={status === 'live' ? 'live-dot' : 'sched-dot'}>{liveStatusLabel(game)}</span>
+        <span className="league">NBA</span>
+      </div>
+    </Link>
+  )
+}
+
+function GameRow({
+  game,
+  model,
+  live,
+}: {
+  game: UpcomingGame
+  model: ModelChoice
+  live?: LiveGame | null
+}) {
+  const away = getTeamMeta(live?.away_team_abbr || game.away_team_abbr || game.away_team_id)
+  const home = getTeamMeta(live?.home_team_abbr || game.home_team_abbr || game.home_team_id)
+  const status = String(live?.status || '').toLowerCase()
   const today = isToday(game.game_date)
+  const showScores = status === 'live' || status === 'final'
 
   return (
     <li>
@@ -81,15 +169,17 @@ function GameRow({ game, model }: { game: UpcomingGame; model: ModelChoice }) {
           <div className="live-team">
             <TeamLogo abbr={away.abbr} teamId={away.teamId} size="sm" />
             <span>{displayTeamName(away)}</span>
+            {showScores && <TickScore value={live?.away_score} className="live-score-num" />}
           </div>
           <div className="live-team">
             <TeamLogo abbr={home.abbr} teamId={home.teamId} size="sm" />
             <span>{displayTeamName(home)}</span>
+            {showScores && <TickScore value={live?.home_score} className="live-score-num" />}
           </div>
         </div>
         <div className="live-meta">
-          <span className={today ? 'live-clock' : 'sched-clock'}>
-            {today ? 'Today' : formatShortDate(game.game_date)}
+          <span className={status === 'live' ? 'live-clock' : today ? 'live-clock' : 'sched-clock'}>
+            {live ? liveStatusLabel(live) : today ? 'Today' : formatShortDate(game.game_date)}
           </span>
           <span className="live-scores">
             <span className="predict-cta">Predict</span>
@@ -100,8 +190,33 @@ function GameRow({ game, model }: { game: UpcomingGame; model: ModelChoice }) {
   )
 }
 
+function indexLiveGames(games: LiveGame[]): Map<string, LiveGame> {
+  const map = new Map<string, LiveGame>()
+  for (const g of games) {
+    if (g.prediction_game_id) map.set(String(g.prediction_game_id), g)
+    if (g.game_id) map.set(String(g.game_id), g)
+    if (g.espn_event_id) map.set(String(g.espn_event_id), g)
+    const home = g.home_team_id
+    const away = g.away_team_id
+    const date = g.game_date
+    if (home && away && date) {
+      map.set(`${away}-${home}-${date}`, g)
+    }
+  }
+  return map
+}
+
+function findLive(game: UpcomingGame, liveMap: Map<string, LiveGame>): LiveGame | null {
+  return (
+    liveMap.get(String(game.game_id)) ||
+    liveMap.get(`${game.away_team_id}-${game.home_team_id}-${game.game_date}`) ||
+    null
+  )
+}
+
 export default function Home() {
   const [games, setGames] = useState<UpcomingGame[]>([])
+  const [liveGames, setLiveGames] = useState<LiveGame[]>([])
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [model, setModel] = useState<ModelChoice>(defaultModel())
@@ -132,6 +247,38 @@ export default function Home() {
     }
   }, [])
 
+  useEffect(() => {
+    let cancelled = false
+    let timer: number | undefined
+
+    const loadLive = () => {
+      if (document.visibilityState === 'hidden') return
+      fetchLiveGames()
+        .then((payload) => {
+          if (!cancelled) setLiveGames(payload.games || [])
+        })
+        .catch(() => {
+          if (!cancelled) setLiveGames([])
+        })
+    }
+
+    loadLive()
+    timer = window.setInterval(loadLive, LIVE_POLL_MS)
+
+    const onVis = () => {
+      if (document.visibilityState === 'visible') loadLive()
+    }
+    document.addEventListener('visibilitychange', onVis)
+
+    return () => {
+      cancelled = true
+      if (timer) window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVis)
+    }
+  }, [])
+
+  const liveMap = useMemo(() => indexLiveGames(liveGames), [liveGames])
+
   const filtered = useMemo(() => {
     let list = games
     if (subNav === 'today') {
@@ -150,7 +297,18 @@ export default function Home() {
   }, [games, subNav, query])
 
   const todayCount = useMemo(() => games.filter((g) => isToday(g.game_date)).length, [games])
-  const stripGames = filtered.slice(0, 12)
+  const stripGames = useMemo(() => filtered.slice(0, 12), [filtered])
+  const liveOnly = useMemo(
+    () => liveGames.filter((g) => String(g.status).toLowerCase() === 'live'),
+    [liveGames],
+  )
+
+  function goTodaySlate() {
+    setSubNav('today')
+    window.requestAnimationFrame(() => {
+      document.getElementById('score-strip')?.focus({ preventScroll: true })
+    })
+  }
 
   const rightRail = (
     <>
@@ -200,13 +358,6 @@ export default function Home() {
           />
         </div>
 
-        <div className="top-tabs" role="tablist" aria-label="Sections">
-          <button type="button" className="top-tab active" role="tab" aria-selected>
-            Sports
-          </button>
-          <span className="top-tab muted-tab">Predictions</span>
-        </div>
-
         <header className="hub-header">
           <h1>NBA</h1>
           <div className="pill-nav" role="tablist" aria-label="NBA views">
@@ -227,6 +378,44 @@ export default function Home() {
           </div>
         </header>
 
+        <button
+          type="button"
+          className="hub-banner"
+          onClick={goTodaySlate}
+          aria-pressed={subNav === 'today'}
+        >
+          <span>NBA Hub</span>
+          <span className="hub-banner-cta">
+            Today&apos;s slate
+            <span aria-hidden> →</span>
+          </span>
+        </button>
+
+        <section
+          id="score-strip"
+          className="score-strip-wrap"
+          aria-label="Score strip"
+          tabIndex={-1}
+        >
+          <div className="score-strip" style={{ minHeight: 112 }}>
+            {liveOnly.length > 0
+              ? liveOnly.map((game) => (
+                  <LiveScoreCard key={`live-${game.espn_event_id || game.game_id}`} game={game} model={model} />
+                ))
+              : stripGames.map((game) => (
+                  <ScoreMiniCard
+                    key={`strip-${game.game_id}`}
+                    game={game}
+                    model={model}
+                    live={findLive(game, liveMap)}
+                  />
+                ))}
+            {liveOnly.length === 0 && stripGames.length === 0 && (
+              <p className="status">No mini-cards to show.</p>
+            )}
+          </div>
+        </section>
+
         <section className="live-panel" aria-label="Upcoming games">
           <div className="live-panel-head">
             <h2>{subNav === 'today' ? 'Today' : 'Upcoming'}</h2>
@@ -241,30 +430,16 @@ export default function Home() {
             <p className="status">No games match this view.</p>
           )}
 
-          <ul className="live-list">
+          <ul className="live-list" style={{ minHeight: 120 }}>
             {filtered.map((game) => (
-              <GameRow key={game.game_id} game={game} model={model} />
+              <GameRow
+                key={game.game_id}
+                game={game}
+                model={model}
+                live={findLive(game, liveMap)}
+              />
             ))}
           </ul>
-        </section>
-
-        <a className="hub-banner" href="#score-strip">
-          <span>NBA Hub</span>
-          <span className="hub-banner-cta">
-            Today&apos;s slate
-            <span aria-hidden> →</span>
-          </span>
-        </a>
-
-        <section id="score-strip" className="score-strip-wrap" aria-label="Score strip">
-          <div className="score-strip">
-            {stripGames.map((game) => (
-              <ScoreMiniCard key={`strip-${game.game_id}`} game={game} model={model} />
-            ))}
-            {stripGames.length === 0 && (
-              <p className="status">No mini-cards to show.</p>
-            )}
-          </div>
         </section>
       </div>
     </AppShell>

@@ -4,6 +4,7 @@ import { defaultModel, getApiBaseUrl, predictTeam } from '../api'
 import AppShell from '../components/AppShell'
 import LatestNewsWidget from '../components/LatestNewsWidget'
 import PageSkeleton from '../components/PageSkeleton'
+import PlayerPhoto from '../components/PlayerPhoto'
 import StandingsWidget from '../components/StandingsWidget'
 import TeamLogo from '../components/TeamLogo'
 import { confidenceBand, formatNumber, formatPct } from '../format'
@@ -16,6 +17,46 @@ import type {
   TeamPredictionResponse,
   TeamProjectionBlock,
 } from '../types'
+
+/** Safe React text: never render raw objects (fixes white-screen on nested advisory fields). */
+function displayText(value: unknown, fallback = ''): string {
+  if (value == null) return fallback
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return String(value)
+  }
+  if (Array.isArray(value)) {
+    return value.map((v) => displayText(v)).filter(Boolean).join(', ')
+  }
+  if (typeof value === 'object') {
+    try {
+      return JSON.stringify(value)
+    } catch {
+      return fallback || '—'
+    }
+  }
+  return fallback
+}
+
+function formatContextAdjustment(value: unknown): string {
+  if (value == null || value === '') return ''
+  if (typeof value === 'string') return value
+  if (typeof value === 'object' && !Array.isArray(value)) {
+    const obj = value as Record<string, unknown>
+    const parts: string[] = []
+    if ('absence_redistribution' in obj) {
+      parts.push(
+        obj.absence_redistribution ? 'absence redistribution on' : 'absence redistribution off',
+      )
+    }
+    const factors = obj.opponent_factors
+    if (factors && typeof factors === 'object' && !Array.isArray(factors)) {
+      const src = (factors as Record<string, unknown>).source
+      parts.push(src ? `opponent factors (${displayText(src)})` : 'opponent factors')
+    }
+    if (parts.length) return parts.join(' · ')
+  }
+  return displayText(value)
+}
 
 const PLAYER_COLUMNS: Array<{ key: keyof PlayerProjection; label: string }> = [
   { key: 'player_name', label: 'Player' },
@@ -80,12 +121,17 @@ function PlayerTable({
   block?: TeamProjectionBlock
 }) {
   const players = block?.players || []
+  const contextLine = formatContextAdjustment(block?.context_adjustment)
   return (
     <div className="panel wide">
       <h3>{title}</h3>
-      {block?.projection_method && <p className="muted">{block.projection_method}</p>}
-      {block?.context_adjustment && <p className="muted">Context: {block.context_adjustment}</p>}
-      {block?.coverage_note && <p className="note">{block.coverage_note}</p>}
+      {block?.projection_method != null && (
+        <p className="muted">{displayText(block.projection_method)}</p>
+      )}
+      {contextLine ? <p className="muted">Context: {contextLine}</p> : null}
+      {block?.coverage_note != null && (
+        <p className="note">{displayText(block.coverage_note)}</p>
+      )}
       {players.length === 0 ? (
         <p className="muted">No player projections for this side.</p>
       ) : (
@@ -103,13 +149,25 @@ function PlayerTable({
                 <tr key={`${player.player_name || 'p'}-${idx}`}>
                   {PLAYER_COLUMNS.map((col) => {
                     const raw = player[col.key]
-                    const isName =
-                      col.key === 'player_name' ||
-                      col.key === 'availability' ||
-                      col.key === 'injury_status'
+                    if (col.key === 'player_name') {
+                      return (
+                        <td key={col.key}>
+                          <span className="player-cell">
+                            <PlayerPhoto
+                              name={displayText(player.player_name, 'Player')}
+                              playerId={typeof player.player_id === 'number' ? player.player_id : undefined}
+                              photoUrl={typeof player.photo_url === 'string' ? player.photo_url : undefined}
+                              size={32}
+                            />
+                            <span>{displayText(raw, '—')}</span>
+                          </span>
+                        </td>
+                      )
+                    }
+                    const isName = col.key === 'availability' || col.key === 'injury_status'
                     return (
                       <td key={col.key}>
-                        {isName ? String(raw ?? '—') : formatNumber(raw, 1)}
+                        {isName ? displayText(raw, '—') : formatNumber(raw, 1)}
                       </td>
                     )
                   })}
@@ -302,19 +360,24 @@ export default function GameDetail() {
             {advisory && (
               <section className="brief" aria-label="Advisory brief">
                 <h2>Game brief</h2>
-                <p className="narrative">{advisory.narrative}</p>
+                <p className="narrative">{displayText(advisory.narrative, 'No narrative available.')}</p>
 
                 {!!advisory.confidence_drivers?.length && (
                   <div className="drivers">
                     <h3>Confidence drivers</h3>
                     <ul>
-                      {advisory.confidence_drivers.map((driver, idx) => (
-                        <li key={`${driver.factor}-${idx}`}>
-                          <strong>{driver.factor}</strong>
-                          {driver.impact ? ` · ${driver.impact}` : ''}
-                          {driver.detail ? ` — ${driver.detail}` : ''}
-                        </li>
-                      ))}
+                      {advisory.confidence_drivers.map((driver, idx) => {
+                        const factor = displayText(driver.factor, `Driver ${idx + 1}`)
+                        const impact = displayText(driver.impact)
+                        const detail = displayText(driver.detail)
+                        return (
+                          <li key={`${factor}-${idx}`}>
+                            <strong>{factor}</strong>
+                            {impact ? ` · ${impact}` : ''}
+                            {detail ? ` — ${detail}` : ''}
+                          </li>
+                        )
+                      })}
                     </ul>
                   </div>
                 )}
@@ -323,15 +386,15 @@ export default function GameDetail() {
                   <div className="rec">
                     <p>
                       Top recommendation:{' '}
-                      <strong>{advisory.top_recommendation.player_name}</strong>{' '}
-                      {advisory.top_recommendation.stat}{' '}
-                      {String(advisory.top_recommendation.projected_value ?? '')}
+                      <strong>{displayText(advisory.top_recommendation.player_name, 'Player')}</strong>{' '}
+                      {displayText(advisory.top_recommendation.stat)}{' '}
+                      {displayText(advisory.top_recommendation.projected_value)}
                       {advisory.top_recommendation.confidence_pct != null
                         ? ` (${advisory.top_recommendation.confidence_pct}% conf)`
                         : ''}
                     </p>
-                    {advisory.top_recommendation.reason && (
-                      <p className="muted">{advisory.top_recommendation.reason}</p>
+                    {advisory.top_recommendation.reason != null && (
+                      <p className="muted">{displayText(advisory.top_recommendation.reason)}</p>
                     )}
                   </div>
                 )}
@@ -341,16 +404,20 @@ export default function GameDetail() {
                     <h3>Recent headlines</h3>
                     <ul>
                       {advisory.recent_headlines.map((h, idx) => (
-                        <li key={`${h.title}-${idx}`}>
+                        <li key={`${displayText(h.title)}-${idx}`}>
                           {h.url ? (
                             <a href={h.url} target="_blank" rel="noreferrer">
-                              {h.title || 'Headline'}
+                              {displayText(h.title, 'Headline')}
                             </a>
                           ) : (
-                            <span>{h.title || 'Headline'}</span>
+                            <span>{displayText(h.title, 'Headline')}</span>
                           )}
-                          {h.source ? <span className="muted"> ({h.source})</span> : null}
-                          {h.quote ? <p className="muted quote">{h.quote}</p> : null}
+                          {h.source != null ? (
+                            <span className="muted"> ({displayText(h.source)})</span>
+                          ) : null}
+                          {h.quote != null ? (
+                            <p className="muted quote">{displayText(h.quote)}</p>
+                          ) : null}
                         </li>
                       ))}
                     </ul>

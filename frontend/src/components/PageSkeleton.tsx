@@ -45,11 +45,6 @@ export function PageSkeleton({
             <Skeleton className="sk-search" />
           </div>
 
-          <div className="top-tabs sk-tabs" aria-hidden>
-            <Skeleton className="sk-line sk-w-16" />
-            <Skeleton className="sk-line sk-w-20" />
-          </div>
-
           <header className="hub-header" aria-hidden>
             <Skeleton className="sk-title" />
             <div className="pill-nav">
@@ -75,6 +70,26 @@ export function PageSkeleton({
 function HomeFeedSkeleton() {
   return (
     <>
+      <div className="hub-banner sk-banner" aria-hidden>
+        <Skeleton className="sk-line sk-w-24 sk-on-blue" />
+        <Skeleton className="sk-line sk-w-28 sk-on-blue" />
+      </div>
+
+      <section className="score-strip-wrap" aria-hidden>
+        <div className="score-strip">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div className="sk-score-card" key={`sc-${i}`}>
+              <Skeleton className="sk-score-half" />
+              <Skeleton className="sk-score-half" />
+              <div className="sk-score-foot">
+                <Skeleton className="sk-line sk-w-14" />
+                <Skeleton className="sk-line sk-w-10" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
       <section className="live-panel" aria-hidden>
         <div className="live-panel-head">
           <Skeleton className="sk-line sk-w-24" />
@@ -99,26 +114,6 @@ function HomeFeedSkeleton() {
             </li>
           ))}
         </ul>
-      </section>
-
-      <div className="hub-banner sk-banner" aria-hidden>
-        <Skeleton className="sk-line sk-w-24 sk-on-blue" />
-        <Skeleton className="sk-line sk-w-28 sk-on-blue" />
-      </div>
-
-      <section className="score-strip-wrap" aria-hidden>
-        <div className="score-strip">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div className="sk-score-card" key={`sc-${i}`}>
-              <Skeleton className="sk-score-half" />
-              <Skeleton className="sk-score-half" />
-              <div className="sk-score-foot">
-                <Skeleton className="sk-line sk-w-14" />
-                <Skeleton className="sk-line sk-w-10" />
-              </div>
-            </div>
-          ))}
-        </div>
       </section>
     </>
   )

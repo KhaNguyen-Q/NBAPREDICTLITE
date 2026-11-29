@@ -22,6 +22,9 @@ except Exception:
     xgb = None
 
 from scripts.team_utils import find_team_profile
+from api.services.live_scores import get_live_games
+from api.services.player_photos import attach_photo_url, resolve_player_photo
+from api.services.standings import get_standings
 
 app = FastAPI(title='NBA Prediction API', version='0.1.0')
 
@@ -112,6 +115,30 @@ class TeamPredictionRequest(BaseModel):
     include_headlines: bool = True
 
 
+def _unwrap_estimator(model):
+    """Champion (and other registry) artifacts may be dicts wrapping the estimator."""
+    if isinstance(model, dict):
+        inner = model.get('model')
+        feature_columns = model.get('feature_columns')
+        if inner is not None:
+            return inner, feature_columns
+    return model, None
+
+
+def _estimator_feature_names(model):
+    estimator, artifact_features = _unwrap_estimator(model)
+    if estimator is not None and hasattr(estimator, 'feature_names_in_'):
+        try:
+            names = estimator.feature_names_in_.tolist()
+            if names:
+                return names, estimator
+        except Exception:
+            pass
+    if artifact_features:
+        return list(artifact_features), estimator if estimator is not None else model
+    return [], estimator if estimator is not None else model
+
+
 def _resolve_model(model_name: str):
     model_choice = (model_name or 'baseline').lower()
     if model_choice == 'tree':
@@ -128,16 +155,16 @@ def _resolve_model(model_name: str):
 
 def _predict_from_features(model_name: str, features: Dict[str, float]):
     model_choice, model = _resolve_model(model_name)
-    feature_names = model.feature_names_in_.tolist() if hasattr(model, 'feature_names_in_') else None
-    if feature_names is not None:
+    feature_names, estimator = _estimator_feature_names(model)
+    if feature_names:
         missing = [name for name in feature_names if name not in features]
         if missing:
             raise HTTPException(status_code=400, detail=f'Missing features: {missing}')
         X = pd.DataFrame([{name: _safe_float(features[name], default=0.0) for name in feature_names}], columns=feature_names)
-        probability = float(model.predict_proba(X)[0][1])
+        probability = float(estimator.predict_proba(X)[0][1])
     else:
         feature_vector = [float(value) for value in features.values()]
-        probability = float(model.predict_proba([feature_vector])[0][1])
+        probability = float(estimator.predict_proba([feature_vector])[0][1])
     prediction = int(probability >= 0.5)
     return {
         'model': model_choice,
@@ -381,7 +408,7 @@ def _model_features_from_team_row(
     away_team_id: int,
     is_home: bool
 ):
-    feature_names = model.feature_names_in_.tolist() if hasattr(model, 'feature_names_in_') else []
+    feature_names, _estimator = _estimator_feature_names(model)
     if not feature_names:
         raise HTTPException(status_code=500, detail='Model has no feature names; cannot build team-id prediction payload')
 
@@ -516,6 +543,7 @@ def _player_projection_for_team(team_id: int, team_row: pd.Series, game_date=Non
         player['projected_assists'] = round(base_ast * mult, 2)
 
     projections = sorted(projections, key=lambda x: x['projected_points'], reverse=True)
+    projections = [attach_photo_url(p) for p in projections]
     return {
         'players': projections,
         'projection_method': 'Heuristic availability-adjusted split of recent team averages; upgrade with player game logs for production player-level accuracy.',
@@ -1072,6 +1100,7 @@ def _model_based_player_projection(team_id: int, game_date=None, opponent_team_i
             p.pop(key, None)
 
     projections = sorted(projections, key=lambda x: x['projected_points'], reverse=True)
+    projections = [attach_photo_url(p) for p in projections]
     return {
         'players': projections,
         'projection_method': (
@@ -1148,6 +1177,7 @@ def _merged_player_projection_for_team(
         key=lambda x: float(x.get('projected_points', 0.0)),
         reverse=True
     )
+    merged_players = [attach_photo_url(p) for p in merged_players]
     return {
         'players': merged_players,
         'projection_method': (
@@ -1164,12 +1194,8 @@ def _merged_player_projection_for_team(
 def _model_feature_names(model):
     if model is None:
         return []
-    if hasattr(model, 'feature_names_in_'):
-        try:
-            return model.feature_names_in_.tolist()
-        except Exception:
-            return []
-    return []
+    names, _estimator = _estimator_feature_names(model)
+    return names
 
 
 def _processed_numeric_features():
@@ -1203,13 +1229,15 @@ def _percent_contribution_rows(feature_contrib_map: Dict[str, float], top_n: int
 
 
 def _baseline_linear_explanation(model, features: Dict[str, float], top_n: int = 10):
-    if not hasattr(model, 'named_steps'):
+    feature_names, estimator = _estimator_feature_names(model)
+    if not hasattr(estimator, 'named_steps'):
         return {'available': False, 'detail': 'Baseline explanation unavailable for this model type.'}
-    scaler = model.named_steps.get('scaler')
-    logreg = model.named_steps.get('logreg')
+    scaler = estimator.named_steps.get('scaler')
+    logreg = estimator.named_steps.get('logreg') or estimator.named_steps.get('model')
     if scaler is None or logreg is None or not hasattr(logreg, 'coef_'):
         return {'available': False, 'detail': 'Baseline scaler/logreg steps missing.'}
-    feature_names = model.feature_names_in_.tolist() if hasattr(model, 'feature_names_in_') else list(features.keys())
+    if not feature_names:
+        feature_names = list(features.keys())
     X = pd.DataFrame([{name: _safe_float(features.get(name, 0.0), default=0.0) for name in feature_names}], columns=feature_names)
     x_scaled = scaler.transform(X)[0]
     coef = np.asarray(logreg.coef_)[0]
@@ -1231,13 +1259,15 @@ def _baseline_linear_explanation(model, features: Dict[str, float], top_n: int =
 def _tree_shap_explanation(model, features: Dict[str, float], top_n: int = 10):
     if xgb is None:
         return {'available': False, 'detail': 'xgboost not available for SHAP explanation.'}
-    if not hasattr(model, 'get_booster'):
+    feature_names, estimator = _estimator_feature_names(model)
+    if not hasattr(estimator, 'get_booster'):
         return {'available': False, 'detail': 'Tree model does not expose booster.'}
-    feature_names = model.feature_names_in_.tolist() if hasattr(model, 'feature_names_in_') else list(features.keys())
+    if not feature_names:
+        feature_names = list(features.keys())
     X = pd.DataFrame([{name: _safe_float(features.get(name, 0.0), default=0.0) for name in feature_names}], columns=feature_names)
     try:
         dm = xgb.DMatrix(X, feature_names=feature_names)
-        shap_vals = model.get_booster().predict(dm, pred_contribs=True)[0]
+        shap_vals = estimator.get_booster().predict(dm, pred_contribs=True)[0]
         base_value = float(shap_vals[-1])
         contrib_map = {name: float(val) for name, val in zip(feature_names, shap_vals[:-1])}
         logit = base_value + float(sum(contrib_map.values()))
@@ -1258,6 +1288,12 @@ def _prediction_explanation(model_choice: str, model, features: Dict[str, float]
     if model_choice == 'baseline':
         return _baseline_linear_explanation(model, features, top_n=top_n)
     if model_choice == 'tree':
+        return _tree_shap_explanation(model, features, top_n=top_n)
+    if model_choice == 'champion':
+        # Champion is usually a promoted Pipeline (logreg/histgbdt/xgb); try linear then tree.
+        linear = _baseline_linear_explanation(model, features, top_n=top_n)
+        if linear.get('available'):
+            return linear
         return _tree_shap_explanation(model, features, top_n=top_n)
     return {'available': False, 'detail': f'No explanation implementation for model={model_choice}'}
 
@@ -1723,7 +1759,22 @@ def root():
         'service': app.title,
         'version': app.version,
         'status': 'ok',
-        'routes': ['/health', '/sample-features', '/features', '/monitoring', '/prediction-quality', '/pipeline-status', '/upcoming-games', '/predict', '/predict/sample', '/predict/team', '/docs'],
+        'routes': [
+            '/health',
+            '/sample-features',
+            '/features',
+            '/monitoring',
+            '/prediction-quality',
+            '/pipeline-status',
+            '/upcoming-games',
+            '/games/live',
+            '/standings',
+            '/players/{player_id}/photo',
+            '/predict',
+            '/predict/sample',
+            '/predict/team',
+            '/docs',
+        ],
     }
 
 
@@ -1809,6 +1860,40 @@ def pipeline_status():
 def upcoming_games(limit: int = 50):
     limit = max(1, min(int(limit), 300))
     return {'games': _upcoming_games_payload(limit=limit)}
+
+
+@app.get('/standings')
+def standings(conference: str = 'all'):
+    """Live NBA standings from ESPN public API (cached ~5–15 min)."""
+    try:
+        return get_standings(conference=conference)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f'Standings upstream failed: {exc}') from exc
+
+
+@app.get('/games/live')
+def games_live(date: Optional[str] = None):
+    """
+    Live / final / scheduled scoreboard from ESPN public API.
+    Cached ~2 minutes. Maps to prediction game ids when possible.
+    """
+    try:
+        return get_live_games(date=date)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f'Live scores upstream failed: {exc}') from exc
+
+
+@app.get('/players/{player_id}/photo')
+def player_photo(player_id: int):
+    """Resolve NBA CDN headshot URL for a PERSON_ID (no Google)."""
+    try:
+        return resolve_player_photo(player_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post('/predict')

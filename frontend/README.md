@@ -18,20 +18,32 @@ VITE_API_URL=http://127.0.0.1:8000
 
 ## Run locally
 
-Terminal 1 — API (repo root):
+Use **two terminals**. The API must be started from the **repo root** (`NBA_PROJECT`), not from `frontend/` — otherwise you get `ModuleNotFoundError: No module named 'api'`.
+
+Terminal 1 — API:
 
 ```bash
-uvicorn api.main:app --reload --host 127.0.0.1 --port 8000
+cd C:\Users\nguye\Desktop\NBA_PROJECT
+py -3 -m uvicorn api.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 Terminal 2 — UI:
 
 ```bash
-cd frontend
+cd C:\Users\nguye\Desktop\NBA_PROJECT\frontend
 npm run dev
 ```
 
-Open http://localhost:5173. The API must allow the Vite origin via `CORS_ORIGINS` (defaults include `http://localhost:5173` and `http://127.0.0.1:5173`).
+Open **http://127.0.0.1:5173** (Vite is bound to IPv4 only with `--strictPort` so a second `npm run dev` fails instead of splitting hosts).
+
+If `/api` returns 404, kill leftover Vite processes and restart once:
+
+```bash
+# Windows
+netstat -ano | findstr :5173
+```
+
+With `VITE_API_URL=/api`, requests go through the Vite proxy to `:8000`. Absolute `VITE_API_URL=http://127.0.0.1:8000` talks to FastAPI directly (needs `CORS_ORIGINS`).
 
 ## Routes
 
