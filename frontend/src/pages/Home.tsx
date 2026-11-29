@@ -150,7 +150,15 @@ export default function Home() {
   }, [games, subNav, query])
 
   const todayCount = useMemo(() => games.filter((g) => isToday(g.game_date)).length, [games])
-  const stripGames = filtered.slice(0, 12)
+  /** Strip always mirrors the active pill so Today doesn't unmount hub chrome. */
+  const stripGames = useMemo(() => filtered.slice(0, 12), [filtered])
+
+  function goTodaySlate() {
+    setSubNav('today')
+    window.requestAnimationFrame(() => {
+      document.getElementById('score-strip')?.focus({ preventScroll: true })
+    })
+  }
 
   const rightRail = (
     <>
@@ -200,13 +208,6 @@ export default function Home() {
           />
         </div>
 
-        <div className="top-tabs" role="tablist" aria-label="Sections">
-          <button type="button" className="top-tab active" role="tab" aria-selected>
-            Sports
-          </button>
-          <span className="top-tab muted-tab">Predictions</span>
-        </div>
-
         <header className="hub-header">
           <h1>NBA</h1>
           <div className="pill-nav" role="tablist" aria-label="NBA views">
@@ -227,6 +228,35 @@ export default function Home() {
           </div>
         </header>
 
+        <button
+          type="button"
+          className="hub-banner"
+          onClick={goTodaySlate}
+          aria-pressed={subNav === 'today'}
+        >
+          <span>NBA Hub</span>
+          <span className="hub-banner-cta">
+            Today&apos;s slate
+            <span aria-hidden> →</span>
+          </span>
+        </button>
+
+        <section
+          id="score-strip"
+          className="score-strip-wrap"
+          aria-label="Score strip"
+          tabIndex={-1}
+        >
+          <div className="score-strip">
+            {stripGames.map((game) => (
+              <ScoreMiniCard key={`strip-${game.game_id}`} game={game} model={model} />
+            ))}
+            {stripGames.length === 0 && (
+              <p className="status">No mini-cards to show.</p>
+            )}
+          </div>
+        </section>
+
         <section className="live-panel" aria-label="Upcoming games">
           <div className="live-panel-head">
             <h2>{subNav === 'today' ? 'Today' : 'Upcoming'}</h2>
@@ -246,25 +276,6 @@ export default function Home() {
               <GameRow key={game.game_id} game={game} model={model} />
             ))}
           </ul>
-        </section>
-
-        <a className="hub-banner" href="#score-strip">
-          <span>NBA Hub</span>
-          <span className="hub-banner-cta">
-            Today&apos;s slate
-            <span aria-hidden> →</span>
-          </span>
-        </a>
-
-        <section id="score-strip" className="score-strip-wrap" aria-label="Score strip">
-          <div className="score-strip">
-            {stripGames.map((game) => (
-              <ScoreMiniCard key={`strip-${game.game_id}`} game={game} model={model} />
-            ))}
-            {stripGames.length === 0 && (
-              <p className="status">No mini-cards to show.</p>
-            )}
-          </div>
         </section>
       </div>
     </AppShell>

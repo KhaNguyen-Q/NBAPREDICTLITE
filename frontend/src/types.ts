@@ -73,14 +73,15 @@ export interface PlayerProjection {
 export interface TeamProjectionBlock {
   players?: PlayerProjection[]
   projection_method?: string
-  context_adjustment?: string
+  /** API may return a string or a nested object (e.g. absence_redistribution). */
+  context_adjustment?: string | Record<string, unknown>
   coverage_note?: string
 }
 
 export interface ConfidenceDriver {
-  factor?: string
-  impact?: string
-  detail?: string
+  factor?: string | Record<string, unknown>
+  impact?: string | Record<string, unknown>
+  detail?: string | Record<string, unknown>
 }
 
 export interface TopRecommendation {

@@ -34,12 +34,15 @@ export default function AppShell({
               </span>
               Slate
             </Link>
-            <span className="nav-static" title="Open a game from the slate">
+            <p className="nav-hint" title="Open any game row on the slate to run a prediction">
               <span className="nav-ico" aria-hidden>
                 ◈
               </span>
-              Predict
-            </span>
+              <span>
+                Predict
+                <span className="nav-hint-sub">via slate</span>
+              </span>
+            </p>
           </nav>
           <p className="x-nav-foot">NBA predictions · FastAPI</p>
         </aside>

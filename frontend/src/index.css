@@ -226,7 +226,7 @@ a:hover {
 }
 
 .x-nav-links a,
-.x-nav-links .nav-static {
+.x-nav-links .nav-hint {
   display: flex;
   align-items: center;
   gap: 0.75rem;
@@ -247,9 +247,29 @@ a:hover {
   font-weight: 700;
 }
 
-.nav-static {
-  opacity: 0.55;
+.nav-hint {
+  margin: 0;
+  opacity: 0.5;
+  cursor: help;
+  font-size: 0.95rem;
+  line-height: 1.2;
+}
+
+.nav-hint-sub {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 400;
+  color: var(--ink-soft);
+  margin-top: 0.15rem;
+}
+
+.top-tab-label {
+  align-self: center;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
   cursor: default;
+  user-select: none;
 }
 
 .nav-ico {
@@ -468,14 +488,20 @@ a:hover {
 
 /* Live / schedule list */
 .live-panel {
-  margin: 0.75rem 1rem 0;
+  margin: 0.75rem 1rem 1.25rem;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   overflow: hidden;
+  /* Fixed footprint so Schedule ↔ Today does not reflow page height. */
+  min-height: 28rem;
+  max-height: 28rem;
+  display: flex;
+  flex-direction: column;
 }
 
 .live-panel-head {
   padding: 0.85rem 1rem 0.35rem;
+  flex-shrink: 0;
 }
 
 .live-panel-head h2 {
@@ -488,6 +514,9 @@ a:hover {
   list-style: none;
   margin: 0;
   padding: 0;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .live-row {
@@ -568,14 +597,19 @@ a:hover {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin: 1rem;
+  width: calc(100% - 2rem);
+  margin: 0.75rem 1rem 0.35rem;
   padding: 1.05rem 1.2rem;
+  border: none;
   border-radius: 1.25rem;
   background: linear-gradient(90deg, #1d9bf0 0%, #0c7abf 100%);
   color: #fff;
+  font: inherit;
   font-weight: 800;
   font-size: 1.15rem;
+  text-align: left;
   text-decoration: none;
+  cursor: pointer;
   transition: transform 160ms ease, filter 160ms ease;
 }
 
@@ -583,6 +617,21 @@ a:hover {
   text-decoration: none;
   filter: brightness(1.05);
   transform: translateY(-1px);
+}
+
+.hub-banner:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+.score-strip-wrap:focus {
+  outline: none;
+}
+
+.score-strip-wrap:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 8px;
 }
 
 .hub-banner-cta {
@@ -1212,10 +1261,14 @@ select {
   }
 
   .x-nav-links a,
-  .x-nav-links .nav-static {
+  .x-nav-links .nav-hint {
     justify-content: center;
     font-size: 0;
     padding: 0.75rem;
+  }
+
+  .x-nav-links .nav-hint-sub {
+    display: none;
   }
 
   .x-nav-links .nav-ico {
@@ -1251,9 +1304,13 @@ select {
   }
 
   .x-nav-links a,
-  .x-nav-links .nav-static {
+  .x-nav-links .nav-hint {
     font-size: 0.95rem;
     padding: 0.45rem 0.75rem;
+  }
+
+  .x-nav-links .nav-hint-sub {
+    display: none;
   }
 
   .x-brand-text {
