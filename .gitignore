@@ -30,4 +30,6 @@ frontend/.env.local
 # Playwright CLI output (may contain credentials)
 .playwright-cli/
 .cursor/
+!.cursor/agents/
+!.cursor/agents/**
 .claude/

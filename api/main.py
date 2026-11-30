@@ -59,6 +59,7 @@ MONITORING_REPORT_PATH = os.path.join('reports', 'monitoring_report.json')
 PREDICTION_LOG_PATH = os.path.join('reports', 'prediction_log.csv')
 PREDICTION_QUALITY_REPORT_PATH = os.path.join('reports', 'prediction_quality_report.json')
 CHAMPION_MODEL_PATH = os.path.join('models', 'champion_team_model.pkl')
+TREE_CALIBRATION_PATH = os.path.join('models', 'tree_probability_calibration.json')
 SCHEDULE_SOURCE_STATUS_PATH = os.path.join('data', 'raw', 'schedule_source_status.json')
 PIPELINE_STATUS_PATH = os.path.join('data', 'raw', 'pipeline_status_latest.json')
 AVAILABILITY_STALE_HOURS = float(os.environ.get("AVAILABILITY_STALE_HOURS", "12"))
@@ -85,6 +86,7 @@ baseline_model = None
 tree_model = None
 champion_model = None
 player_projection_artifact = None
+tree_probability_temperature = None
 
 if os.path.exists(MODEL_PATH):
     try:
@@ -110,17 +112,40 @@ if LOAD_PLAYER_MODEL and os.path.exists(PLAYER_MODEL_PATH):
     except Exception:
         player_projection_artifact = None
 
+if os.path.exists(TREE_CALIBRATION_PATH):
+    try:
+        with open(TREE_CALIBRATION_PATH, "r", encoding="utf-8") as _cal_fh:
+            _cal = json.load(_cal_fh)
+        _t = float(_cal.get("temperature", 0) or 0)
+        if _t > 0:
+            tree_probability_temperature = _t
+    except Exception:
+        tree_probability_temperature = None
+
+# Prefer champion when present (matches frontend defaultModel); override with DEFAULT_TEAM_MODEL.
+_DEFAULT_TEAM_MODEL_ENV = os.environ.get("DEFAULT_TEAM_MODEL", "").strip().lower()
+if _DEFAULT_TEAM_MODEL_ENV in {"baseline", "tree", "champion"}:
+    DEFAULT_TEAM_MODEL = _DEFAULT_TEAM_MODEL_ENV
+elif champion_model is not None:
+    DEFAULT_TEAM_MODEL = "champion"
+elif baseline_model is not None:
+    DEFAULT_TEAM_MODEL = "baseline"
+elif tree_model is not None:
+    DEFAULT_TEAM_MODEL = "tree"
+else:
+    DEFAULT_TEAM_MODEL = "baseline"
+
 
 class PredictionRequest(BaseModel):
     features: Dict[str, float]
-    model: Optional[str] = 'baseline'
+    model: Optional[str] = None
 
 
 class TeamPredictionRequest(BaseModel):
     home_team_id: int
     away_team_id: int
     game_id: Optional[str] = None
-    model: Optional[str] = 'baseline'
+    model: Optional[str] = None
     include_player_projection: bool = _DEFAULT_INCLUDE_PLAYER_PROJECTION
     include_headlines: bool = True
 
@@ -150,7 +175,7 @@ def _estimator_feature_names(model):
 
 
 def _resolve_model(model_name: str):
-    model_choice = (model_name or 'baseline').lower()
+    model_choice = (model_name or DEFAULT_TEAM_MODEL or 'baseline').lower()
     if model_choice == 'tree':
         model = tree_model
     elif model_choice == 'champion':
@@ -161,6 +186,17 @@ def _resolve_model(model_name: str):
     if model is None:
         raise HTTPException(status_code=503, detail='Requested model is not available')
     return model_choice, model
+
+
+def _apply_tree_temperature(probability: float) -> float:
+    """Soft-calibrate XGB probabilities when models/tree_probability_calibration.json is present."""
+    if tree_probability_temperature is None:
+        return float(probability)
+    eps = 1e-6
+    p = min(max(float(probability), eps), 1.0 - eps)
+    logit = float(np.log(p / (1.0 - p)))
+    z = logit / float(tree_probability_temperature)
+    return float(1.0 / (1.0 + np.exp(-z)))
 
 
 def _predict_from_features(model_name: str, features: Dict[str, float]):
@@ -175,6 +211,8 @@ def _predict_from_features(model_name: str, features: Dict[str, float]):
     else:
         feature_vector = [float(value) for value in features.values()]
         probability = float(estimator.predict_proba([feature_vector])[0][1])
+    if model_choice == 'tree':
+        probability = _apply_tree_temperature(probability)
     prediction = int(probability >= 0.5)
     return {
         'model': model_choice,
@@ -1677,10 +1715,10 @@ def _append_prediction_log_row(row: Dict[str, object]):
 
 
 def _team_probability_interval(home_prob: float, request, resolved_game_id: str):
-    model_choice = (request.model or "baseline").lower()
+    model_choice = (request.model or DEFAULT_TEAM_MODEL or "baseline").lower()
     candidates = [float(home_prob)]
     for alt in ["baseline", "tree", "champion"]:
-        if (request.model or "baseline").lower() == alt:
+        if (request.model or DEFAULT_TEAM_MODEL or "baseline").lower() == alt:
             continue
         try:
             _, alt_model = _resolve_model(alt)
@@ -1928,6 +1966,8 @@ def health():
         'status': 'ok',
         'serve_profile': SERVE_PROFILE,
         'load_player_model': LOAD_PLAYER_MODEL,
+        'default_team_model': DEFAULT_TEAM_MODEL,
+        'tree_probability_temperature': tree_probability_temperature,
         'team_models_loaded': {
             'baseline': baseline_model is not None,
             'tree': tree_model is not None,
@@ -2048,7 +2088,7 @@ def predict(request: PredictionRequest):
 
 
 @app.get('/predict/sample')
-def predict_sample(model: str = 'baseline'):
+def predict_sample(model: Optional[str] = None):
     upcoming = _load_upcoming_games_df().sort_values('GAME_DATE')
     sample_game = upcoming.iloc[0]
     req = TeamPredictionRequest(
@@ -2066,7 +2106,7 @@ def predict_team(request: TeamPredictionRequest):
     if request.home_team_id == request.away_team_id:
         raise HTTPException(status_code=400, detail='home_team_id and away_team_id must be different')
 
-    model_choice, model = _resolve_model(request.model or 'baseline')
+    model_choice, model = _resolve_model(request.model or DEFAULT_TEAM_MODEL)
     upcoming_game = _resolve_upcoming_match(
         home_team_id=request.home_team_id,
         away_team_id=request.away_team_id,
