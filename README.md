@@ -593,7 +593,7 @@ Exit criteria for Phase 3.5:
 
 Hybrid web hosting (see [DEPLOY.md](DEPLOY.md)):
 1. **Streamlit Community Cloud** hosts the UI only (`requirements-streamlit.txt`).
-2. **Separate API host** runs a slim FastAPI image (`Dockerfile.serve`, `SERVE_PROFILE=web`, `LOAD_PLAYER_MODEL=0`).
+2. **Separate API host** runs a slim FastAPI image (`Dockerfile.serve`, `SERVE_PROFILE=web`, `LOAD_PLAYER_MODEL=1` for the slim HistGBM player model).
 3. **Batch jobs** run the heavy pipeline (`PIPELINE_PROFILE=full|fast`) and `scripts/export_serve_bundle.py` publishes small artifacts — not the ~800MB player model.
 4. Team win probabilities are the first hosted product; player projections use heuristic fallback until a slim model exists.
 5. Backend persistence (SQL) remains planned: Postgres as system-of-record for runs/predictions/monitoring.

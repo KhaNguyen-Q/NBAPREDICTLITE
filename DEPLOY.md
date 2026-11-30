@@ -169,7 +169,7 @@ docker compose up --build api streamlit
 docker compose up -d scheduler
 ```
 
-API defaults to web serve profile. Set `LOAD_PLAYER_MODEL=1` to load the slim HistGBM player artifact; otherwise projections use the heuristic roster path.
+API auto-loads the slim HistGBM player artifact when `models/player_projection_model.pkl` exists (override with `LOAD_PLAYER_MODEL=0/1`). If the model is off, projections use a **role-weighted last-10 form heuristic** (never equal roster split) and set `projection_status=degraded_heuristic`.
 
 ## 6. Model size notes (after shrink)
 
