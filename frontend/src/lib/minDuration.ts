@@ -1,5 +1,5 @@
 /** Ensure async work (and its skeleton UI) stays visible at least `minMs`. */
-export const SKELETON_MIN_MS = 1000
+export const SKELETON_MIN_MS = 2000
 
 export function waitMs(ms: number): Promise<void> {
   return new Promise((resolve) => {

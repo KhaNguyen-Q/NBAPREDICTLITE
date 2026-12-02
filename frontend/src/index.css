@@ -278,8 +278,51 @@ a:hover {
   font-size: 1.1rem;
 }
 
+.x-nav-standings {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0.25rem 0 0.5rem;
+  border-top: 1px solid var(--line);
+}
+
+.x-nav-standings .standings-widget.rail-card,
+.x-nav-standings .rail-card {
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  padding: 0.4rem 0.15rem 0.6rem;
+  margin: 0;
+}
+
+.x-nav-standings .widget-head {
+  gap: 0.35rem;
+}
+
+.x-nav-standings .widget-head h2 {
+  font-size: 0.82rem;
+}
+
+.x-nav-standings .seg {
+  padding: 0.2rem 0.45rem;
+  font-size: 0.68rem;
+}
+
+.x-nav-standings .standings-table {
+  font-size: 0.7rem;
+}
+
+.x-nav-standings .standings-table th,
+.x-nav-standings .standings-table td {
+  padding: 0.25rem 0.15rem;
+}
+
+.x-nav-standings .rail-meta {
+  font-size: 0.68rem;
+}
+
 .x-nav-foot {
-  margin-top: auto;
+  margin-top: 0;
   font-size: 0.78rem;
   color: var(--ink-soft);
   padding: 0 0.5rem;
@@ -1844,7 +1887,8 @@ select {
   }
 
   .x-brand-text,
-  .x-nav-foot {
+  .x-nav-foot,
+  .x-nav-standings {
     display: none;
   }
 
@@ -1905,7 +1949,8 @@ select {
     display: inline;
   }
 
-  .x-nav-foot {
+  .x-nav-foot,
+  .x-nav-standings {
     display: none;
   }
 
@@ -1970,6 +2015,69 @@ select {
   color: var(--ink-soft);
   font-size: 0.88rem;
   max-width: 28rem;
+}
+
+.footer-how-btn {
+  appearance: none;
+  margin-top: 0.65rem;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 0.35rem 0.75rem;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.footer-how-btn:hover {
+  background: var(--bg-soft);
+  color: var(--blue);
+}
+
+.how-predictions section {
+  margin: 0 0 1rem;
+}
+
+.how-predictions h3 {
+  margin: 0 0 0.35rem;
+  font-size: 0.95rem;
+  font-weight: 800;
+}
+
+.how-predictions p {
+  margin: 0;
+  color: var(--ink-soft);
+  line-height: 1.45;
+  font-size: 0.9rem;
+}
+
+.legal-page {
+  padding-bottom: 2rem;
+}
+
+.legal-page h1 {
+  margin: 0.35rem 0 0.25rem;
+  font-size: 1.75rem;
+  font-weight: 800;
+}
+
+.legal-page h2 {
+  margin: 1.25rem 0 0.45rem;
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.legal-page p,
+.legal-page li {
+  color: var(--ink-soft);
+  line-height: 1.5;
+}
+
+.legal-page ul {
+  margin: 0.35rem 0 0;
+  padding-left: 1.15rem;
 }
 
 .site-footer-links {

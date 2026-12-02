@@ -31,6 +31,22 @@ export function PageSkeleton({
             </div>
           ))}
         </div>
+        <div className="x-nav-standings" aria-hidden>
+          <div className="rail-card">
+            <Skeleton className="sk-line sk-w-24" />
+            <div className="pill-nav" style={{ marginTop: 8 }}>
+              <Skeleton className="sk-pill sk-w-10" />
+              <Skeleton className="sk-pill sk-w-10" />
+              <Skeleton className="sk-pill sk-w-10" />
+            </div>
+            {[1, 2, 3, 4, 5, 6].map((i) => (
+              <div className="sk-nav-link" key={`st-${i}`} style={{ marginTop: 6 }}>
+                <Skeleton className="sk-circle sk-5" />
+                <Skeleton className="sk-line sk-w-20" />
+              </div>
+            ))}
+          </div>
+        </div>
         <Skeleton className="sk-line sk-w-28 sk-nav-foot" />
       </aside>
 
@@ -67,59 +83,65 @@ export function PageSkeleton({
   )
 }
 
+export function ScoreStripSkeleton() {
+  return (
+    <section className="score-strip-wrap" aria-hidden aria-busy="true">
+      <div className="score-strip">
+        {Array.from({ length: 6 }).map((_, i) => (
+          <div className="sk-score-card" key={`sc-${i}`}>
+            <Skeleton className="sk-score-half" />
+            <Skeleton className="sk-score-half" />
+            <div className="sk-score-foot">
+              <Skeleton className="sk-line sk-w-14" />
+              <Skeleton className="sk-line sk-w-10" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+export function GameListSkeleton() {
+  return (
+    <section className="live-panel" aria-hidden aria-busy="true">
+      <div className="live-panel-head">
+        <Skeleton className="sk-line sk-w-24" />
+      </div>
+      <ul className="live-list sk-live-list">
+        {Array.from({ length: 5 }).map((_, i) => (
+          <li key={`g-${i}`} className="sk-live-row">
+            <div className="sk-live-teams">
+              <div className="sk-live-team">
+                <Skeleton className="sk-circle sk-7" />
+                <Skeleton className="sk-line sk-w-36" />
+              </div>
+              <div className="sk-live-team">
+                <Skeleton className="sk-circle sk-7" />
+                <Skeleton className="sk-line sk-w-32" />
+              </div>
+            </div>
+            <div className="sk-live-meta">
+              <Skeleton className="sk-line sk-w-14" />
+              <Skeleton className="sk-pill sk-w-16" />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 function HomeFeedSkeleton() {
   return (
     <>
-      <div className="hub-banner sk-banner" aria-hidden>
-        <Skeleton className="sk-line sk-w-24 sk-on-blue" />
-        <Skeleton className="sk-line sk-w-28 sk-on-blue" />
-      </div>
-
-      <section className="score-strip-wrap" aria-hidden>
-        <div className="score-strip">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div className="sk-score-card" key={`sc-${i}`}>
-              <Skeleton className="sk-score-half" />
-              <Skeleton className="sk-score-half" />
-              <div className="sk-score-foot">
-                <Skeleton className="sk-line sk-w-14" />
-                <Skeleton className="sk-line sk-w-10" />
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="live-panel" aria-hidden>
-        <div className="live-panel-head">
-          <Skeleton className="sk-line sk-w-24" />
-        </div>
-        <ul className="live-list sk-live-list">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <li key={`g-${i}`} className="sk-live-row">
-              <div className="sk-live-teams">
-                <div className="sk-live-team">
-                  <Skeleton className="sk-circle sk-7" />
-                  <Skeleton className="sk-line sk-w-36" />
-                </div>
-                <div className="sk-live-team">
-                  <Skeleton className="sk-circle sk-7" />
-                  <Skeleton className="sk-line sk-w-32" />
-                </div>
-              </div>
-              <div className="sk-live-meta">
-                <Skeleton className="sk-line sk-w-14" />
-                <Skeleton className="sk-pill sk-w-16" />
-              </div>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <ScoreStripSkeleton />
+      <GameListSkeleton />
     </>
   )
 }
 
-function DetailFeedSkeleton() {
+export function DetailFeedSkeleton() {
   return (
     <>
       <nav className="crumb" aria-hidden>

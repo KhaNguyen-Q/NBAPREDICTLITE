@@ -3,6 +3,8 @@ import PageSkeleton from './components/PageSkeleton'
 import { useBootSplash } from './hooks/useBootSplash'
 import GameDetail from './pages/GameDetail'
 import Home from './pages/Home'
+import Privacy from './pages/Privacy'
+import Terms from './pages/Terms'
 
 export default function App() {
   const booting = useBootSplash()
@@ -16,6 +18,8 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/game/:gameId" element={<GameDetail />} />
+        <Route path="/privacy" element={<Privacy />} />
+        <Route path="/terms" element={<Terms />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

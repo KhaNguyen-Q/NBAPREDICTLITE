@@ -9,11 +9,10 @@ import {
 } from '../api'
 import AppShell from '../components/AppShell'
 import LatestNewsWidget from '../components/LatestNewsWidget'
-import PageSkeleton from '../components/PageSkeleton'
+import { DetailFeedSkeleton } from '../components/PageSkeleton'
 import PlayerPhoto from '../components/PlayerPhoto'
 import Reveal from '../components/Reveal'
 import Sheet from '../components/Sheet'
-import StandingsWidget from '../components/StandingsWidget'
 import TeamLogo from '../components/TeamLogo'
 import { confidenceBand, formatNumber, formatPct } from '../format'
 import {
@@ -22,6 +21,7 @@ import {
   playerPosition,
   resolveBoxScoreColumns,
 } from '../lib/boxScore'
+import { useDeferredSection } from '../hooks/useDeferredSection'
 import { humanizeImpact, humanizeKey } from '../lib/labels'
 import { withMinDuration } from '../lib/minDuration'
 import { displayTeamName, getTeamMeta } from '../teams'
@@ -406,7 +406,7 @@ export default function GameDetail() {
   const [liveGame, setLiveGame] = useState<LiveGame | null>(null)
   const [liveBox, setLiveBox] = useState<LiveBoxscoreResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [detailFetched, setDetailFetched] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [explainOpen, setExplainOpen] = useState(false)
   const [projTab, setProjTab] = useState<'away' | 'home' | 'h2h'>('away')
@@ -415,16 +415,17 @@ export default function GameDetail() {
   const validIds = Number.isFinite(homeId) && Number.isFinite(awayId) && homeId > 0 && awayId > 0
   const closeAdvanced = useCallback(() => setAdvancedOpen(false), [])
   const closeExplain = useCallback(() => setExplainOpen(false), [])
+  const showDetail = useDeferredSection(detailFetched)
 
   useEffect(() => {
     if (!validIds || !gameId) {
-      setLoading(false)
+      setDetailFetched(true)
       setError('Missing game or team ids in the URL.')
       return
     }
 
     let cancelled = false
-    setLoading(true)
+    setDetailFetched(false)
     setResult(null)
     setLiveBox(null)
     setError(null)
@@ -449,16 +450,15 @@ export default function GameDetail() {
         }
         const eventId = String(matched.espn_event_id || matched.game_id || gameId)
         try {
-          const box = await fetchLiveBoxscore(eventId)
+          const box = await withMinDuration(fetchLiveBoxscore(eventId))
           if (!cancelled) setLiveBox(box)
         } catch (err) {
           if (!cancelled) {
             setLiveBox(null)
-            // Keep restriction message; append box fetch failure lightly via console only.
             console.warn(err)
           }
         }
-        if (!cancelled) setLoading(false)
+        if (!cancelled) setDetailFetched(true)
         return
       }
 
@@ -484,7 +484,7 @@ export default function GameDetail() {
           setError(message)
         }
       } finally {
-        if (!cancelled) setLoading(false)
+        if (!cancelled) setDetailFetched(true)
       }
     })()
 
@@ -571,14 +571,9 @@ export default function GameDetail() {
         </p>
         <p className="rail-meta">API {getApiBaseUrl()}</p>
       </div>
-      <StandingsWidget />
       <LatestNewsWidget />
     </>
   )
-
-  if (loading) {
-    return <PageSkeleton variant="detail" />
-  }
 
   const awayName = game?.away_team_name || liveGame?.away?.name || displayTeamName(away)
   const homeName = game?.home_team_name || liveGame?.home?.name || displayTeamName(home)
@@ -595,6 +590,10 @@ export default function GameDetail() {
           <Link to="/">← Slate</Link>
         </nav>
 
+        {!showDetail ? (
+          <DetailFeedSkeleton />
+        ) : (
+          <>
         <Reveal as="header" className="match-header">
           <p className="eyebrow">{headerDate}</p>
           <div className="match-teams">
@@ -849,6 +848,8 @@ export default function GameDetail() {
                 <ExplainTable title={`Away · ${away.abbr}`} block={result.explainability?.away} />
               </div>
             </Sheet>
+          </>
+        )}
           </>
         )}
       </div>

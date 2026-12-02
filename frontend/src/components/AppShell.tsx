@@ -44,6 +44,9 @@ export default function AppShell({
               </span>
             </p>
           </nav>
+          <div className="x-nav-standings">
+            <StandingsWidget />
+          </div>
           <p className="x-nav-foot">NBA predictions · FastAPI</p>
         </aside>
 
@@ -58,7 +61,6 @@ export default function AppShell({
         <aside className="x-rail" aria-label="Prediction context">
           {rightRail ?? (
             <>
-              <StandingsWidget />
               <LatestNewsWidget />
               <div className="rail-card">
                 <h2>About</h2>

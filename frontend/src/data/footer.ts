@@ -21,8 +21,8 @@ export const FOOTER_TRADEMARK = `© ${new Date().getFullYear()} Court Line. All 
 export const FOOTER_LINKS: FooterLink[] = [
   { label: 'Slate', href: '/' },
   { label: 'API docs', href: 'http://127.0.0.1:8000/docs', external: true },
-  { label: 'Privacy', href: '#privacy' },
-  { label: 'Terms', href: '#terms' },
+  { label: 'Privacy', href: '/privacy' },
+  { label: 'Terms', href: '/terms' },
 ]
 
 export const FOOTER_SOCIAL: FooterSocial[] = [

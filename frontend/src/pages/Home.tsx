@@ -3,11 +3,14 @@ import { Link } from 'react-router-dom'
 import { defaultModel, fetchLiveGames, fetchUpcomingGames, getApiBaseUrl } from '../api'
 import AppShell from '../components/AppShell'
 import LatestNewsWidget from '../components/LatestNewsWidget'
-import PageSkeleton from '../components/PageSkeleton'
-import StandingsWidget from '../components/StandingsWidget'
+import {
+  GameListSkeleton,
+  ScoreStripSkeleton,
+} from '../components/PageSkeleton'
 import TeamLogo from '../components/TeamLogo'
 import TickScore from '../components/TickScore'
 import TopPredictionsWidget from '../components/TopPredictionsWidget'
+import { useDeferredSection } from '../hooks/useDeferredSection'
 import { withMinDuration } from '../lib/minDuration'
 import { displayTeamName, getTeamMeta } from '../teams'
 import type { LiveGame, ModelChoice, UpcomingGame } from '../types'
@@ -218,14 +221,17 @@ export default function Home() {
   const [games, setGames] = useState<UpcomingGame[]>([])
   const [liveGames, setLiveGames] = useState<LiveGame[]>([])
   const [error, setError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [gamesFetched, setGamesFetched] = useState(false)
+  const [liveFetched, setLiveFetched] = useState(false)
   const [model, setModel] = useState<ModelChoice>(defaultModel())
   const [subNav, setSubNav] = useState<SubNav>('schedule')
   const [query, setQuery] = useState('')
 
+  const showGames = useDeferredSection(gamesFetched)
+  const showStrip = useDeferredSection(gamesFetched || liveFetched)
+
   useEffect(() => {
     let cancelled = false
-    setLoading(true)
     withMinDuration(fetchUpcomingGames(100))
       .then((payload) => {
         if (!cancelled) {
@@ -240,7 +246,7 @@ export default function Home() {
         }
       })
       .finally(() => {
-        if (!cancelled) setLoading(false)
+        if (!cancelled) setGamesFetched(true)
       })
     return () => {
       cancelled = true
@@ -253,20 +259,41 @@ export default function Home() {
 
     const loadLive = () => {
       if (document.visibilityState === 'hidden') return
+      withMinDuration(fetchLiveGames())
+        .then((payload) => {
+          if (!cancelled) {
+            setLiveGames(payload.games || [])
+            setLiveFetched(true)
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setLiveGames([])
+            setLiveFetched(true)
+          }
+        })
+    }
+
+    loadLive()
+    timer = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return
       fetchLiveGames()
         .then((payload) => {
           if (!cancelled) setLiveGames(payload.games || [])
         })
         .catch(() => {
-          if (!cancelled) setLiveGames([])
+          /* keep last good live snapshot */
         })
-    }
-
-    loadLive()
-    timer = window.setInterval(loadLive, LIVE_POLL_MS)
+    }, LIVE_POLL_MS)
 
     const onVis = () => {
-      if (document.visibilityState === 'visible') loadLive()
+      if (document.visibilityState === 'visible') {
+        fetchLiveGames()
+          .then((payload) => {
+            if (!cancelled) setLiveGames(payload.games || [])
+          })
+          .catch(() => undefined)
+      }
     }
     document.addEventListener('visibilitychange', onVis)
 
@@ -303,13 +330,6 @@ export default function Home() {
     [liveGames],
   )
 
-  function goTodaySlate() {
-    setSubNav('today')
-    window.requestAnimationFrame(() => {
-      document.getElementById('score-strip')?.focus({ preventScroll: true })
-    })
-  }
-
   const rightRail = (
     <>
       <div className="rail-card rail-card-compact">
@@ -330,15 +350,10 @@ export default function Home() {
         </label>
         <p className="rail-meta">API {getApiBaseUrl()}</p>
       </div>
-      <StandingsWidget />
       <TopPredictionsWidget games={games} model={model} />
       <LatestNewsWidget />
     </>
   )
-
-  if (loading) {
-    return <PageSkeleton variant="home" />
-  }
 
   return (
     <AppShell rightRail={rightRail}>
@@ -378,69 +393,68 @@ export default function Home() {
           </div>
         </header>
 
-        <button
-          type="button"
-          className="hub-banner"
-          onClick={goTodaySlate}
-          aria-pressed={subNav === 'today'}
-        >
-          <span>NBA Hub</span>
-          <span className="hub-banner-cta">
-            Today&apos;s slate
-            <span aria-hidden> →</span>
-          </span>
-        </button>
+        {!showStrip ? (
+          <ScoreStripSkeleton />
+        ) : (
+          <section
+            id="score-strip"
+            className="score-strip-wrap reveal reveal-in"
+            aria-label="Score strip"
+            tabIndex={-1}
+          >
+            <div className="score-strip" style={{ minHeight: 112 }}>
+              {liveOnly.length > 0
+                ? liveOnly.map((game) => (
+                    <LiveScoreCard
+                      key={`live-${game.espn_event_id || game.game_id}`}
+                      game={game}
+                      model={model}
+                    />
+                  ))
+                : stripGames.map((game) => (
+                    <ScoreMiniCard
+                      key={`strip-${game.game_id}`}
+                      game={game}
+                      model={model}
+                      live={findLive(game, liveMap)}
+                    />
+                  ))}
+              {liveOnly.length === 0 && stripGames.length === 0 && (
+                <p className="status">No mini-cards to show.</p>
+              )}
+            </div>
+          </section>
+        )}
 
-        <section
-          id="score-strip"
-          className="score-strip-wrap"
-          aria-label="Score strip"
-          tabIndex={-1}
-        >
-          <div className="score-strip" style={{ minHeight: 112 }}>
-            {liveOnly.length > 0
-              ? liveOnly.map((game) => (
-                  <LiveScoreCard key={`live-${game.espn_event_id || game.game_id}`} game={game} model={model} />
-                ))
-              : stripGames.map((game) => (
-                  <ScoreMiniCard
-                    key={`strip-${game.game_id}`}
-                    game={game}
-                    model={model}
-                    live={findLive(game, liveMap)}
-                  />
-                ))}
-            {liveOnly.length === 0 && stripGames.length === 0 && (
-              <p className="status">No mini-cards to show.</p>
+        {!showGames ? (
+          <GameListSkeleton />
+        ) : (
+          <section className="live-panel reveal reveal-in" aria-label="Upcoming games">
+            <div className="live-panel-head">
+              <h2>{subNav === 'today' ? 'Today' : 'Upcoming'}</h2>
+            </div>
+
+            {error && (
+              <p className="status error">
+                Could not reach the API ({error}). Start FastAPI on port 8000 and confirm CORS_ORIGINS.
+              </p>
             )}
-          </div>
-        </section>
+            {!error && filtered.length === 0 && (
+              <p className="status">No games match this view.</p>
+            )}
 
-        <section className="live-panel" aria-label="Upcoming games">
-          <div className="live-panel-head">
-            <h2>{subNav === 'today' ? 'Today' : 'Upcoming'}</h2>
-          </div>
-
-          {error && (
-            <p className="status error">
-              Could not reach the API ({error}). Start FastAPI on port 8000 and confirm CORS_ORIGINS.
-            </p>
-          )}
-          {!error && filtered.length === 0 && (
-            <p className="status">No games match this view.</p>
-          )}
-
-          <ul className="live-list" style={{ minHeight: 120 }}>
-            {filtered.map((game) => (
-              <GameRow
-                key={game.game_id}
-                game={game}
-                model={model}
-                live={findLive(game, liveMap)}
-              />
-            ))}
-          </ul>
-        </section>
+            <ul className="live-list" style={{ minHeight: 120 }}>
+              {filtered.map((game) => (
+                <GameRow
+                  key={game.game_id}
+                  game={game}
+                  model={model}
+                  live={findLive(game, liveMap)}
+                />
+              ))}
+            </ul>
+          </section>
+        )}
       </div>
     </AppShell>
   )
