@@ -8,12 +8,18 @@ import PlayerPhoto from '../components/PlayerPhoto'
 import StandingsWidget from '../components/StandingsWidget'
 import TeamLogo from '../components/TeamLogo'
 import { confidenceBand, formatNumber, formatPct } from '../format'
+import {
+  boxScoreCell,
+  formatPlayerName,
+  playerPosition,
+  resolveBoxScoreColumns,
+} from '../lib/boxScore'
 import { withMinDuration } from '../lib/minDuration'
 import { displayTeamName, getTeamMeta } from '../teams'
 import type {
   ExplainBlock,
+  Headline,
   ModelChoice,
-  PlayerProjection,
   TeamPredictionResponse,
   TeamProjectionBlock,
 } from '../types'
@@ -57,16 +63,6 @@ function formatContextAdjustment(value: unknown): string {
   }
   return displayText(value)
 }
-
-const PLAYER_COLUMNS: Array<{ key: keyof PlayerProjection; label: string }> = [
-  { key: 'player_name', label: 'Player' },
-  { key: 'availability', label: 'Avail' },
-  { key: 'injury_status', label: 'Injury' },
-  { key: 'projected_minutes', label: 'MIN' },
-  { key: 'projected_points', label: 'PTS' },
-  { key: 'projected_rebounds', label: 'REB' },
-  { key: 'projected_assists', label: 'AST' },
-]
 
 function ExplainTable({ title, block }: { title: string; block?: ExplainBlock }) {
   if (!block?.available) {
@@ -113,6 +109,17 @@ function ExplainTable({ title, block }: { title: string; block?: ExplainBlock })
   )
 }
 
+function injuryBadge(player: {
+  availability?: string
+  injury_status?: string
+}): string | null {
+  const status = displayText(player.injury_status || player.availability).trim()
+  if (!status) return null
+  const lower = status.toLowerCase()
+  if (lower === 'available' || lower === 'active') return null
+  return status
+}
+
 function PlayerTable({
   title,
   block,
@@ -121,14 +128,17 @@ function PlayerTable({
   block?: TeamProjectionBlock
 }) {
   const players = block?.players || []
+  const columns = resolveBoxScoreColumns(players)
   const contextLine = formatContextAdjustment(block?.context_adjustment)
   return (
-    <div className="panel wide">
-      <h3>{title}</h3>
-      {block?.projection_method != null && (
-        <p className="muted">{displayText(block.projection_method)}</p>
-      )}
-      {contextLine ? <p className="muted">Context: {contextLine}</p> : null}
+    <div className="panel wide boxscore-panel">
+      <div className="boxscore-head">
+        <h3>{title}</h3>
+        {block?.projection_method != null && (
+          <p className="muted boxscore-meta">{displayText(block.projection_method)}</p>
+        )}
+      </div>
+      {contextLine ? <p className="muted boxscore-meta">Context: {contextLine}</p> : null}
       {block?.coverage_note != null && (
         <p className="note">{displayText(block.coverage_note)}</p>
       )}
@@ -136,47 +146,126 @@ function PlayerTable({
         <p className="muted">No player projections for this side.</p>
       ) : (
         <div className="table-scroll">
-          <table className="data-table">
+          <table className="boxscore-table">
             <thead>
               <tr>
-                {PLAYER_COLUMNS.map((col) => (
-                  <th key={col.key}>{col.label}</th>
+                {columns.map((col) => (
+                  <th
+                    key={col.id}
+                    className={col.align === 'right' ? 'num' : 'player-col'}
+                    scope="col"
+                  >
+                    {col.label}
+                  </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {players.map((player, idx) => (
-                <tr key={`${player.player_name || 'p'}-${idx}`}>
-                  {PLAYER_COLUMNS.map((col) => {
-                    const raw = player[col.key]
-                    if (col.key === 'player_name') {
+              {players.map((player, idx) => {
+                const name = formatPlayerName(player.player_name)
+                const pos = playerPosition(player)
+                const badge = injuryBadge(player)
+                return (
+                  <tr key={`${player.player_id || name}-${idx}`}>
+                    {columns.map((col) => {
+                      if (col.id === 'player') {
+                        return (
+                          <td key={col.id} className="player-col">
+                            <span className="player-cell">
+                              <PlayerPhoto
+                                name={name === '—' ? 'Player' : name}
+                                playerId={
+                                  typeof player.player_id === 'number'
+                                    ? player.player_id
+                                    : undefined
+                                }
+                                photoUrl={
+                                  typeof player.photo_url === 'string'
+                                    ? player.photo_url
+                                    : undefined
+                                }
+                                size={28}
+                              />
+                              <span className="player-identity">
+                                <span className="player-name">{name}</span>
+                                {pos ? (
+                                  <span className="player-pos"> · {pos}</span>
+                                ) : null}
+                                {badge ? (
+                                  <span className="player-injury">{badge}</span>
+                                ) : null}
+                              </span>
+                            </span>
+                          </td>
+                        )
+                      }
                       return (
-                        <td key={col.key}>
-                          <span className="player-cell">
-                            <PlayerPhoto
-                              name={displayText(player.player_name, 'Player')}
-                              playerId={typeof player.player_id === 'number' ? player.player_id : undefined}
-                              photoUrl={typeof player.photo_url === 'string' ? player.photo_url : undefined}
-                              size={32}
-                            />
-                            <span>{displayText(raw, '—')}</span>
-                          </span>
+                        <td key={col.id} className="num">
+                          {boxScoreCell(player, col.id)}
                         </td>
                       )
-                    }
-                    const isName = col.key === 'availability' || col.key === 'injury_status'
-                    return (
-                      <td key={col.key}>
-                        {isName ? displayText(raw, '—') : formatNumber(raw, 1)}
-                      </td>
-                    )
-                  })}
-                </tr>
-              ))}
+                    })}
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
       )}
+    </div>
+  )
+}
+
+function formatHeadlineWhen(raw: unknown): string {
+  const text = displayText(raw).trim()
+  if (!text) return ''
+  const parsed = new Date(text)
+  if (Number.isNaN(parsed.getTime())) return text
+  return parsed.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  })
+}
+
+function GameHeadlines({ items }: { items: Headline[] }) {
+  if (!items.length) return null
+  return (
+    <div className="game-headlines">
+      <h3>Recent headlines</h3>
+      <ul className="game-headline-list">
+        {items.map((h, idx) => {
+          const title = displayText(h.title, 'Headline')
+          const source = h.source != null ? displayText(h.source) : ''
+          const when = formatHeadlineWhen(h.published_at)
+          const meta = [source, when].filter(Boolean).join(' · ')
+          const quote = h.quote != null ? displayText(h.quote).trim() : ''
+          const showQuote = Boolean(quote) && quote.toLowerCase() !== title.toLowerCase()
+          const body = (
+            <>
+              <p className="game-headline-title">{title}</p>
+              {meta ? <p className="game-headline-meta">{meta}</p> : null}
+              {showQuote ? <p className="muted quote">{quote}</p> : null}
+            </>
+          )
+          return (
+            <li key={`${title}-${idx}`}>
+              {h.url ? (
+                <a
+                  className="game-headline-row"
+                  href={h.url}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {body}
+                </a>
+              ) : (
+                <div className="game-headline-row static">{body}</div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
     </div>
   )
 }
@@ -400,28 +489,7 @@ export default function GameDetail() {
                 )}
 
                 {!!advisory.recent_headlines?.length && (
-                  <div className="headlines">
-                    <h3>Recent headlines</h3>
-                    <ul>
-                      {advisory.recent_headlines.map((h, idx) => (
-                        <li key={`${displayText(h.title)}-${idx}`}>
-                          {h.url ? (
-                            <a href={h.url} target="_blank" rel="noreferrer">
-                              {displayText(h.title, 'Headline')}
-                            </a>
-                          ) : (
-                            <span>{displayText(h.title, 'Headline')}</span>
-                          )}
-                          {h.source != null ? (
-                            <span className="muted"> ({displayText(h.source)})</span>
-                          ) : null}
-                          {h.quote != null ? (
-                            <p className="muted quote">{displayText(h.quote)}</p>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
+                  <GameHeadlines items={advisory.recent_headlines} />
                 )}
               </section>
             )}
