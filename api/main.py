@@ -22,6 +22,7 @@ except Exception:
     xgb = None
 
 from scripts.team_utils import find_team_profile
+from api.services.live_boxscore import get_live_boxscore
 from api.services.live_scores import get_live_games
 from api.services.player_photos import attach_photo_url, resolve_player_photo
 from api.services.standings import get_standings
@@ -1553,7 +1554,9 @@ def _top_stat_recommendation(projected_player_performance):
             confidence = min(99.0, max(55.0, 55.0 + mins * 0.8 + best_stat[1] * 0.5))
             candidates.append({
                 "team_side": side,
+                "player_id": p.get("player_id"),
                 "player_name": p.get("player_name"),
+                "photo_url": p.get("photo_url"),
                 "stat": best_stat[0],
                 "projected_value": round(float(best_stat[1]), 2),
                 "projected_minutes": round(float(mins), 2),
@@ -2054,6 +2057,17 @@ def standings(conference: str = 'all'):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f'Standings upstream failed: {exc}') from exc
+
+
+@app.get('/games/live/{event_id}/boxscore')
+def games_live_boxscore(event_id: str):
+    """
+    Live / final box-score rows for one ESPN event (companion to /games/live).
+    """
+    try:
+        return get_live_boxscore(event_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f'Live boxscore unavailable: {exc}') from exc
 
 
 @app.get('/games/live')

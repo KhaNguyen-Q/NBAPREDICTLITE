@@ -64,29 +64,32 @@ export default function TopPredictionsWidget({
 
       {mode === 'players' ? (
         <ul className="pred-list">
-          {playerRows.map((row, idx) => {
+          {playerRows.map((row) => {
             const to =
               row.gameId && row.homeTeamId && row.awayTeamId
                 ? `/game/${encodeURIComponent(row.gameId)}?home=${row.homeTeamId}&away=${row.awayTeamId}&model=${model}`
                 : '/'
             return (
               <li key={row.id}>
-                <Link className="pred-row" to={to}>
-                  <span className="pred-rank">{idx + 1}</span>
-                  <div className="pred-body">
-                    <p className="pred-name">{row.playerName}</p>
-                    <p className="pred-stat">{row.statLine}</p>
-                    <div className="ou-pills" onClick={(e) => e.preventDefault()}>
-                      <span className="ou-pill">{row.overOdds}</span>
-                      <span className="ou-pill">{row.underOdds}</span>
-                    </div>
-                  </div>
+                <Link className="pred-row pred-row-compact" to={to}>
                   <PlayerAvatar
                     name={row.playerName}
                     teamAbbr={row.teamAbbr}
                     playerId={row.playerId}
-                    size={48}
+                    size={40}
                   />
+                  <div className="pred-body">
+                    <p className="pred-name">{row.playerName}</p>
+                    <p className="pred-line">{row.line}</p>
+                    <div className="ou-pills">
+                      <span className={row.lean === 'over' ? 'ou-pill lean' : 'ou-pill dim'}>
+                        {row.overOdds}
+                      </span>
+                      <span className={row.lean === 'under' ? 'ou-pill lean' : 'ou-pill dim'}>
+                        {row.underOdds}
+                      </span>
+                    </div>
+                  </div>
                 </Link>
               </li>
             )
@@ -100,28 +103,31 @@ export default function TopPredictionsWidget({
             const away = getTeamMeta(game.away_team_abbr || game.away_team_id)
             const home = getTeamMeta(game.home_team_abbr || game.home_team_id)
             const leanAway = idx % 2 === 0
-            const lean = leanAway ? away : home
-            const edge = 52 + ((idx * 3) % 10)
+            const total = (190 + ((idx * 7) % 20) + 0.5).toFixed(1)
+            const lean: 'over' | 'under' = idx % 3 === 0 ? 'under' : 'over'
             return (
               <li key={game.game_id}>
-                <Link className="pred-row" to={gamePath(game, model)}>
-                  <span className="pred-rank">{idx + 1}</span>
-                  <div className="pred-body">
-                    <p className="pred-name">
-                      {away.abbr} @ {home.abbr}
-                    </p>
-                    <p className="pred-stat">
-                      Lean {lean.abbr} · {edge}%
-                    </p>
-                    <div className="ou-pills" onClick={(e) => e.preventDefault()}>
-                      <span className="ou-pill">ML {leanAway ? '-120' : '+110'}</span>
-                      <span className="ou-pill">ML {leanAway ? '+100' : '-130'}</span>
-                    </div>
-                  </div>
+                <Link className="pred-row pred-row-compact" to={gamePath(game, model)}>
                   <span className="pred-logos">
                     <TeamLogo abbr={away.abbr} teamId={away.teamId} size="sm" />
                     <TeamLogo abbr={home.abbr} teamId={home.teamId} size="sm" />
                   </span>
+                  <div className="pred-body">
+                    <p className="pred-name">
+                      {away.abbr} @ {home.abbr}
+                    </p>
+                    <p className="pred-line">
+                      {total} TOTAL · {leanAway ? away.abbr : home.abbr} ML
+                    </p>
+                    <div className="ou-pills">
+                      <span className={lean === 'over' ? 'ou-pill lean' : 'ou-pill dim'}>
+                        O -110
+                      </span>
+                      <span className={lean === 'under' ? 'ou-pill lean' : 'ou-pill dim'}>
+                        U -110
+                      </span>
+                    </div>
+                  </div>
                 </Link>
               </li>
             )

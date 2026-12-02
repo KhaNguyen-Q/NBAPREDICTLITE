@@ -205,3 +205,52 @@ export function boxScoreCell(
   if (!spec) return '—'
   return cellForSpec(player, spec) ?? '—'
 }
+
+function sumPair(values: Array<string | null>): string | null {
+  let made = 0
+  let att = 0
+  let hits = 0
+  for (const v of values) {
+    if (!v || !/^\d+-\d+$/.test(v)) continue
+    const [m, a] = v.split('-').map(Number)
+    if (!Number.isFinite(m) || !Number.isFinite(a)) continue
+    made += m
+    att += a
+    hits += 1
+  }
+  return hits ? `${made}-${att}` : null
+}
+
+/** Aggregate player rows into a single team-total projection row. */
+export function sumTeamProjection(
+  players: PlayerProjection[],
+  teamLabel: string,
+): PlayerProjection {
+  const totals: PlayerProjection = { player_name: teamLabel }
+  for (const spec of STAT_SPECS) {
+    if (spec.madeAttempted) {
+      const cells = players.map((p) => cellForSpec(p, spec))
+      const pair = sumPair(cells)
+      if (pair) {
+        const [m, a] = pair.split('-').map(Number)
+        totals[spec.madeAttempted[0][0]] = m
+        totals[spec.madeAttempted[1][0]] = a
+        totals[spec.keys[0]] = pair
+      }
+      continue
+    }
+    let sum = 0
+    let hits = 0
+    for (const p of players) {
+      const raw = pick(p, spec.keys)
+      const n = Number(raw)
+      if (!Number.isFinite(n)) continue
+      sum += n
+      hits += 1
+    }
+    if (hits) {
+      totals[spec.keys[0]] = Math.round(sum * 10) / 10
+    }
+  }
+  return totals
+}

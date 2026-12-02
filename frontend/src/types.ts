@@ -52,6 +52,28 @@ export interface LiveGamesResponse {
   live_count?: number
 }
 
+export interface LiveBoxTeamBlock {
+  team?: {
+    team_id?: number | null
+    abbrev?: string | null
+    name?: string | null
+    logo_url?: string | null
+  } | null
+  players?: PlayerProjection[]
+  totals?: Record<string, unknown>
+}
+
+export interface LiveBoxscoreResponse {
+  provider?: string
+  cache_ttl_seconds?: number
+  polled_at?: string
+  espn_event_id?: string
+  status?: string
+  status_detail?: string | null
+  home: LiveBoxTeamBlock
+  away: LiveBoxTeamBlock
+}
+
 export interface StandingTeam {
   abbrev: string
   name: string
@@ -155,11 +177,14 @@ export interface ConfidenceDriver {
 }
 
 export interface TopRecommendation {
+  player_id?: number | null
   player_name?: string
+  photo_url?: string | null
   stat?: string
   projected_value?: number | string
   confidence_pct?: number
   reason?: string
+  team_side?: string
 }
 
 export interface Headline {
