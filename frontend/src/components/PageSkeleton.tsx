@@ -32,19 +32,28 @@ export function PageSkeleton({
           ))}
         </div>
         <div className="x-nav-standings" aria-hidden>
-          <div className="rail-card">
+          <div className="rail-card standings-widget">
             <Skeleton className="sk-line sk-w-24" />
             <div className="pill-nav" style={{ marginTop: 8 }}>
               <Skeleton className="sk-pill sk-w-10" />
               <Skeleton className="sk-pill sk-w-10" />
               <Skeleton className="sk-pill sk-w-10" />
             </div>
-            {[1, 2, 3, 4, 5, 6].map((i) => (
-              <div className="sk-nav-link" key={`st-${i}`} style={{ marginTop: 6 }}>
-                <Skeleton className="sk-circle sk-5" />
-                <Skeleton className="sk-line sk-w-20" />
-              </div>
-            ))}
+            <div className="standings-skel" style={{ marginTop: 8 }}>
+              {Array.from({ length: 9 }).map((_, i) => (
+                <div className="standings-skel-row" key={`st-${i}`}>
+                  <Skeleton className="sk-line sk-w-6" />
+                  <span className="standings-team">
+                    <Skeleton className="sk-circle sk-5" />
+                    <Skeleton className="sk-line" />
+                  </span>
+                  <Skeleton className="sk-line sk-w-8" />
+                  <Skeleton className="sk-line sk-w-8" />
+                  <Skeleton className="sk-line sk-w-10" />
+                  <Skeleton className="sk-line sk-w-8" />
+                </div>
+              ))}
+            </div>
           </div>
         </div>
         <Skeleton className="sk-line sk-w-28 sk-nav-foot" />

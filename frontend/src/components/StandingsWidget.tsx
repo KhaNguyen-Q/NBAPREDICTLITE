@@ -8,6 +8,7 @@ import {
 } from '../data/standings'
 import { getTeamMeta } from '../teams'
 import TeamLogo from './TeamLogo'
+import { Skeleton } from './ui/skeleton'
 
 type ConfFilter = 'East' | 'West' | 'All'
 
@@ -82,7 +83,31 @@ export default function StandingsWidget({ rows }: { rows?: StandingRow[] }) {
       </div>
 
       <div className="standings-table-wrap">
-        {loading && <p className="rail-meta">Loading standings…</p>}
+        {loading && (
+          <div className="standings-skel" aria-hidden aria-busy="true">
+            <div className="standings-skel-row">
+              <Skeleton className="sk-line sk-w-6" />
+              <Skeleton className="sk-line" />
+              <Skeleton className="sk-line sk-w-8" />
+              <Skeleton className="sk-line sk-w-8" />
+              <Skeleton className="sk-line sk-w-10" />
+              <Skeleton className="sk-line sk-w-8" />
+            </div>
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div className="standings-skel-row" key={`st-sk-${i}`}>
+                <Skeleton className="sk-line sk-w-6" />
+                <span className="standings-team">
+                  <Skeleton className="sk-circle sk-5" />
+                  <Skeleton className="sk-line" />
+                </span>
+                <Skeleton className="sk-line sk-w-8" />
+                <Skeleton className="sk-line sk-w-8" />
+                <Skeleton className="sk-line sk-w-10" />
+                <Skeleton className="sk-line sk-w-8" />
+              </div>
+            ))}
+          </div>
+        )}
         {!loading && error && !live && (
           <p className="rail-meta status error">Standings unavailable</p>
         )}
@@ -92,10 +117,10 @@ export default function StandingsWidget({ rows }: { rows?: StandingRow[] }) {
               <tr>
                 <th className="col-rank" />
                 <th className="col-team">{confLabel}</th>
-                <th>W</th>
-                <th>L</th>
-                <th>PCT</th>
-                <th>GB</th>
+                <th className="col-stat">W</th>
+                <th className="col-stat">L</th>
+                <th className="col-pct">PCT</th>
+                <th className="col-gb">GB</th>
               </tr>
             </thead>
             <tbody>
@@ -111,10 +136,10 @@ export default function StandingsWidget({ rows }: { rows?: StandingRow[] }) {
                         <span>{meta.name}</span>
                       </span>
                     </td>
-                    <td>{row.wins}</td>
-                    <td>{row.losses}</td>
-                    <td>{formatPct(row.wins, row.losses)}</td>
-                    <td>{idx === 0 ? '—' : gb.toFixed(1)}</td>
+                    <td className="col-stat">{row.wins}</td>
+                    <td className="col-stat">{row.losses}</td>
+                    <td className="col-pct">{formatPct(row.wins, row.losses)}</td>
+                    <td className="col-gb">{idx === 0 ? '—' : gb.toFixed(1)}</td>
                   </tr>
                 )
               })}
