@@ -1,7 +1,8 @@
 export interface NewsItem {
   id: string
   title: string
-  date: string
+  /** Days behind "today" for display freshness (0 = today). */
+  daysAgo: number
   url: string
   /** Team abbr for logo/avatar fallback */
   teamAbbr?: string
@@ -14,7 +15,7 @@ export const LATEST_NEWS: NewsItem[] = [
   {
     id: '1',
     title: 'Magic visit Wizards in a Southeast rematch with pace on the line',
-    date: '2026-11-28',
+    daysAgo: 0,
     url: 'https://www.nba.com/news',
     teamAbbr: 'ORL',
     playerId: 1630532,
@@ -22,7 +23,7 @@ export const LATEST_NEWS: NewsItem[] = [
   {
     id: '2',
     title: 'Eastern race tightens as 76ers keep rolling at the top',
-    date: '2026-11-28',
+    daysAgo: 0,
     url: 'https://www.espn.com/nba/',
     teamAbbr: 'PHI',
     playerId: 1630178,
@@ -30,7 +31,7 @@ export const LATEST_NEWS: NewsItem[] = [
   {
     id: '3',
     title: 'Thunder set the West pace; rest and defense still the story',
-    date: '2026-11-27',
+    daysAgo: 1,
     url: 'https://www.nba.com/stats',
     teamAbbr: 'OKC',
     playerId: 1631114,
@@ -38,7 +39,7 @@ export const LATEST_NEWS: NewsItem[] = [
   {
     id: '4',
     title: 'Injury watch: key wings listed as questionable ahead of weekend slate',
-    date: '2026-11-27',
+    daysAgo: 1,
     url: 'https://www.espn.com/nba/injuries',
     teamAbbr: 'LAL',
     playerId: 2544,
@@ -46,15 +47,23 @@ export const LATEST_NEWS: NewsItem[] = [
   {
     id: '5',
     title: 'Nuggets look to stabilize rotation after a stretch of close games',
-    date: '2026-11-26',
+    daysAgo: 2,
     url: 'https://www.nba.com/news/category/power-rankings',
     teamAbbr: 'DEN',
     playerId: 203999,
   },
 ]
 
-export function formatNewsDate(iso: string): string {
-  const d = new Date(`${iso}T12:00:00`)
-  if (Number.isNaN(d.getTime())) return iso
+export function newsItemDate(daysAgo: number, now = new Date()): Date {
+  const d = new Date(now)
+  d.setHours(12, 0, 0, 0)
+  d.setDate(d.getDate() - Math.max(0, daysAgo))
+  return d
+}
+
+export function formatNewsDate(daysAgo: number, now = new Date()): string {
+  const d = newsItemDate(daysAgo, now)
+  if (daysAgo <= 0) return 'Today'
+  if (daysAgo === 1) return 'Yesterday'
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 }

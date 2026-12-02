@@ -1828,6 +1828,15 @@ select {
   font-size: 0.78rem;
 }
 
+.news-cached {
+  margin: 0 0 0.35rem;
+  font-size: 0.72rem;
+}
+
+.top-pick .player-avatar {
+  border-radius: 50%;
+}
+
 /* —— Responsive —— */
 @media (max-width: 1100px) {
   .x-shell {

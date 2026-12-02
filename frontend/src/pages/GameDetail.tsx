@@ -798,6 +798,8 @@ export default function GameDetail() {
                   homeName={game.home_team_name || homeName}
                   awayPlayers={awayPlayers}
                   homePlayers={homePlayers}
+                  awayTotals={awayBlock?.totals}
+                  homeTotals={homeBlock?.totals}
                   statusLabel="Projected"
                 />
               )}

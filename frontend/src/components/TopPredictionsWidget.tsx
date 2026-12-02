@@ -121,10 +121,10 @@ export default function TopPredictionsWidget({
                     </p>
                     <div className="ou-pills">
                       <span className={lean === 'over' ? 'ou-pill lean' : 'ou-pill dim'}>
-                        O -110
+                        Over -110
                       </span>
                       <span className={lean === 'under' ? 'ou-pill lean' : 'ou-pill dim'}>
-                        U -110
+                        Under -110
                       </span>
                     </div>
                   </div>

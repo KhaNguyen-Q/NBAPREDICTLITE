@@ -187,7 +187,7 @@ export function buildH2HRows(
     },
     { id: 'pf', label: 'Personal fouls', keys: ['projected_fouls', 'personal_fouls', 'fouls', 'pf', 'PF'] },
     { id: 'lead', label: 'Largest lead', keys: ['largest_lead', 'largestLead'] },
-    { id: 'min', label: 'Minutes', keys: ['projected_minutes', 'minutes', 'min', 'MIN'], decimals: 1 },
+    // Omit summed player minutes — reads as pace and confuses team compare.
   ]
 
   for (const spec of teamSpecs) {

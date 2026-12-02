@@ -164,6 +164,8 @@ export interface PlayerProjection {
 
 export interface TeamProjectionBlock {
   players?: PlayerProjection[]
+  /** Team-level totals for H2H (shooting + counting stats). */
+  totals?: Record<string, unknown>
   projection_method?: string
   /** API may return a string or a nested object (e.g. absence_redistribution). */
   context_adjustment?: string | Record<string, unknown>
