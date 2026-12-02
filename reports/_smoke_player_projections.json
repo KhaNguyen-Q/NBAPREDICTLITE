@@ -1,0 +1,174 @@
+{
+  "force_off": true,
+  "health": {
+    "status": "ok",
+    "serve_profile": "full",
+    "load_player_model": false,
+    "team_models_loaded": {
+      "baseline": true,
+      "tree": true,
+      "champion": true
+    },
+    "player_projection_model_loaded": false,
+    "pipeline_status_available": true,
+    "pipeline_last_run_id": "20261128_192232",
+    "pipeline_last_status": "success"
+  },
+  "results": [
+    {
+      "game_id": "22600312",
+      "home": {
+        "n_available": 17,
+        "nunique_min": 16,
+        "nunique_pts": 16,
+        "sum_min": 239.99,
+        "max_pts": 20.94,
+        "median_pts": 5.31,
+        "sources": {
+          "heuristic_role_split": 17
+        },
+        "status": "degraded_heuristic",
+        "max_player_min": 27.12
+      },
+      "away": {
+        "n_available": 15,
+        "nunique_min": 15,
+        "nunique_pts": 15,
+        "sum_min": 240.01,
+        "max_pts": 12.85,
+        "median_pts": 6.96,
+        "sources": {
+          "heuristic_role_split": 15
+        },
+        "status": "degraded_heuristic",
+        "max_player_min": 21.7
+      },
+      "home_status": "degraded_heuristic",
+      "away_status": "degraded_heuristic"
+    },
+    {
+      "game_id": "22600316",
+      "home": {
+        "n_available": 16,
+        "nunique_min": 16,
+        "nunique_pts": 16,
+        "sum_min": 240.01,
+        "max_pts": 17.36,
+        "median_pts": 7.31,
+        "sources": {
+          "heuristic_role_split": 16
+        },
+        "status": "degraded_heuristic",
+        "max_player_min": 25.48
+      },
+      "away": {
+        "n_available": 16,
+        "nunique_min": 16,
+        "nunique_pts": 15,
+        "sum_min": 239.98999999999998,
+        "max_pts": 21.58,
+        "median_pts": 4.98,
+        "sources": {
+          "heuristic_role_split": 16
+        },
+        "status": "degraded_heuristic",
+        "max_player_min": 27.49
+      },
+      "home_status": "degraded_heuristic",
+      "away_status": "degraded_heuristic"
+    },
+    {
+      "game_id": "22600318",
+      "home": {
+        "n_available": 17,
+        "nunique_min": 17,
+        "nunique_pts": 16,
+        "sum_min": 240.0,
+        "max_pts": 12.38,
+        "median_pts": 6.91,
+        "sources": {
+          "heuristic_role_split": 17
+        },
+        "status": "degraded_heuristic",
+        "max_player_min": 19.2
+      },
+      "away": {
+        "n_available": 17,
+        "nunique_min": 16,
+        "nunique_pts": 17,
+        "sum_min": 240.0,
+        "max_pts": 17.53,
+        "median_pts": 5.93,
+        "sources": {
+          "heuristic_role_split": 17
+        },
+        "status": "degraded_heuristic",
+        "max_player_min": 27.63
+      },
+      "home_status": "degraded_heuristic",
+      "away_status": "degraded_heuristic"
+    },
+    {
+      "game_id": "22600319",
+      "home": {
+        "n_available": 16,
+        "nunique_min": 16,
+        "nunique_pts": 16,
+        "sum_min": 240.01,
+        "max_pts": 20.75,
+        "median_pts": 7.06,
+        "sources": {
+          "heuristic_role_split": 16
+        },
+        "status": "degraded_heuristic",
+        "max_player_min": 27.78
+      },
+      "away": {
+        "n_available": 14,
+        "nunique_min": 13,
+        "nunique_pts": 14,
+        "sum_min": 240.01,
+        "max_pts": 19.28,
+        "median_pts": 7.12,
+        "sources": {
+          "heuristic_role_split": 14
+        },
+        "status": "degraded_heuristic",
+        "max_player_min": 23.3
+      },
+      "home_status": "degraded_heuristic",
+      "away_status": "degraded_heuristic"
+    },
+    {
+      "game_id": "22600321",
+      "home": {
+        "n_available": 18,
+        "nunique_min": 18,
+        "nunique_pts": 18,
+        "sum_min": 240.01,
+        "max_pts": 19.52,
+        "median_pts": 6.05,
+        "sources": {
+          "heuristic_role_split": 18
+        },
+        "status": "degraded_heuristic",
+        "max_player_min": 26.99
+      },
+      "away": {
+        "n_available": 14,
+        "nunique_min": 14,
+        "nunique_pts": 14,
+        "sum_min": 240.0,
+        "max_pts": 24.55,
+        "median_pts": 6.99,
+        "sources": {
+          "heuristic_role_split": 14
+        },
+        "status": "degraded_heuristic",
+        "max_player_min": 35.16
+      },
+      "home_status": "degraded_heuristic",
+      "away_status": "degraded_heuristic"
+    }
+  ]
+}

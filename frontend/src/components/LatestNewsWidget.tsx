@@ -17,6 +17,7 @@ export default function LatestNewsWidget() {
           <ChevronRight size={18} />
         </a>
       </div>
+      <p className="rail-meta news-cached">Cached headlines · refreshed for today’s slate</p>
 
       <ul className="news-list">
         {LATEST_NEWS.map((item) => (
@@ -29,7 +30,7 @@ export default function LatestNewsWidget() {
             >
               <div className="news-copy">
                 <p className="news-title">{item.title}</p>
-                <p className="news-date">{formatNewsDate(item.date)}</p>
+                <p className="news-date">{formatNewsDate(item.daysAgo)}</p>
               </div>
               <PlayerAvatar
                 name={item.title.split(' ').slice(0, 2).join(' ')}

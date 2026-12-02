@@ -1,22 +1,44 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { defaultModel, getApiBaseUrl, predictTeam } from '../api'
+import {
+  defaultModel,
+  fetchLiveBoxscore,
+  fetchLiveGames,
+  getApiBaseUrl,
+  predictTeam,
+} from '../api'
 import AppShell from '../components/AppShell'
 import LatestNewsWidget from '../components/LatestNewsWidget'
 import PageSkeleton from '../components/PageSkeleton'
 import PlayerPhoto from '../components/PlayerPhoto'
+import Reveal from '../components/Reveal'
+import Sheet from '../components/Sheet'
 import StandingsWidget from '../components/StandingsWidget'
 import TeamLogo from '../components/TeamLogo'
 import { confidenceBand, formatNumber, formatPct } from '../format'
+import {
+  boxScoreCell,
+  formatPlayerName,
+  playerPosition,
+  resolveBoxScoreColumns,
+} from '../lib/boxScore'
+import { humanizeImpact, humanizeKey } from '../lib/labels'
 import { withMinDuration } from '../lib/minDuration'
 import { displayTeamName, getTeamMeta } from '../teams'
 import type {
   ExplainBlock,
+  Headline,
+  LiveBoxscoreResponse,
+  LiveGame,
   ModelChoice,
   PlayerProjection,
   TeamPredictionResponse,
   TeamProjectionBlock,
+  TopRecommendation,
 } from '../types'
+import HeadToHeadCompare from '../components/HeadToHeadCompare'
+
+const LIVE_RESTRICT_MSG = 'Predictions are restricted to future scheduled games.'
 
 /** Safe React text: never render raw objects (fixes white-screen on nested advisory fields). */
 function displayText(value: unknown, fallback = ''): string {
@@ -45,28 +67,47 @@ function formatContextAdjustment(value: unknown): string {
     const parts: string[] = []
     if ('absence_redistribution' in obj) {
       parts.push(
-        obj.absence_redistribution ? 'absence redistribution on' : 'absence redistribution off',
+        obj.absence_redistribution ? 'Absence redistribution on' : 'Absence redistribution off',
       )
     }
     const factors = obj.opponent_factors
     if (factors && typeof factors === 'object' && !Array.isArray(factors)) {
       const src = (factors as Record<string, unknown>).source
-      parts.push(src ? `opponent factors (${displayText(src)})` : 'opponent factors')
+      parts.push(src ? `Opponent factors (${displayText(src)})` : 'Opponent factors')
     }
     if (parts.length) return parts.join(' · ')
   }
   return displayText(value)
 }
 
-const PLAYER_COLUMNS: Array<{ key: keyof PlayerProjection; label: string }> = [
-  { key: 'player_name', label: 'Player' },
-  { key: 'availability', label: 'Avail' },
-  { key: 'injury_status', label: 'Injury' },
-  { key: 'projected_minutes', label: 'MIN' },
-  { key: 'projected_points', label: 'PTS' },
-  { key: 'projected_rebounds', label: 'REB' },
-  { key: 'projected_assists', label: 'AST' },
-]
+function matchLiveGame(
+  games: LiveGame[],
+  gameId: string,
+  homeId: number,
+  awayId: number,
+): LiveGame | null {
+  const byId =
+    games.find((g) => String(g.game_id) === String(gameId)) ||
+    games.find((g) => String(g.prediction_game_id || '') === String(gameId)) ||
+    games.find((g) => String(g.espn_event_id || '') === String(gameId))
+  if (byId) return byId
+  return (
+    games.find(
+      (g) =>
+        Number(g.home_team_id) === homeId &&
+        Number(g.away_team_id) === awayId &&
+        String(g.status || '').toLowerCase() !== 'scheduled',
+    ) || null
+  )
+}
+
+function briefHighlights(narrative: string): string[] {
+  const parts = narrative
+    .split(/(?<=\.)\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  return parts.filter((p) => !/^Top stat angle:/i.test(p)).slice(0, 4)
+}
 
 function ExplainTable({ title, block }: { title: string; block?: ExplainBlock }) {
   if (!block?.available) {
@@ -83,7 +124,8 @@ function ExplainTable({ title, block }: { title: string; block?: ExplainBlock })
     <div className="panel">
       <h3>{title}</h3>
       <p className="muted">
-        {block.method || 'explain'} · from explanation {formatPct(block.probability_from_explanation, 2)}
+        {humanizeKey(block.method || 'explain')} · from explanation{' '}
+        {formatPct(block.probability_from_explanation, 2)}
       </p>
       {rows.length === 0 ? (
         <p className="muted">No top features returned.</p>
@@ -99,7 +141,7 @@ function ExplainTable({ title, block }: { title: string; block?: ExplainBlock })
           <tbody>
             {rows.map((row) => (
               <tr key={String(row.feature)}>
-                <td>{String(row.feature)}</td>
+                <td>{humanizeKey(row.feature)}</td>
                 <td>{formatNumber(row.impact_pct, 2)}%</td>
                 <td className={row.direction === 'up' ? 'pos' : 'neg'}>
                   {String(row.direction || '—')}
@@ -113,70 +155,242 @@ function ExplainTable({ title, block }: { title: string; block?: ExplainBlock })
   )
 }
 
-function PlayerTable({
+function injuryBadge(player: {
+  availability?: string
+  injury_status?: string
+}): string | null {
+  const status = displayText(player.injury_status || player.availability).trim()
+  if (!status) return null
+  const lower = status.toLowerCase()
+  if (lower === 'available' || lower === 'active') return null
+  return status
+}
+
+function BoxScoreTable({
   title,
-  block,
+  players,
+  metaLines,
+  note,
 }: {
-  title: string
-  block?: TeamProjectionBlock
+  title?: string
+  players: PlayerProjection[]
+  metaLines?: string[]
+  note?: string
 }) {
-  const players = block?.players || []
-  const contextLine = formatContextAdjustment(block?.context_adjustment)
+  const columns = resolveBoxScoreColumns(players)
   return (
-    <div className="panel wide">
-      <h3>{title}</h3>
-      {block?.projection_method != null && (
-        <p className="muted">{displayText(block.projection_method)}</p>
-      )}
-      {contextLine ? <p className="muted">Context: {contextLine}</p> : null}
-      {block?.coverage_note != null && (
-        <p className="note">{displayText(block.coverage_note)}</p>
-      )}
+    <div className="panel wide boxscore-panel">
+      {title ? (
+        <div className="boxscore-head">
+          <h3>{title}</h3>
+        </div>
+      ) : null}
+      {metaLines?.map((line) => (
+        <p key={line} className="muted boxscore-meta">
+          {line}
+        </p>
+      ))}
+      {note ? <p className="note">{note}</p> : null}
       {players.length === 0 ? (
-        <p className="muted">No player projections for this side.</p>
+        <p className="muted">No player rows for this side.</p>
       ) : (
         <div className="table-scroll">
-          <table className="data-table">
+          <table className="boxscore-table">
             <thead>
               <tr>
-                {PLAYER_COLUMNS.map((col) => (
-                  <th key={col.key}>{col.label}</th>
+                {columns.map((col) => (
+                  <th
+                    key={col.id}
+                    className={col.align === 'right' ? 'num' : 'player-col'}
+                    scope="col"
+                  >
+                    {col.label}
+                  </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {players.map((player, idx) => (
-                <tr key={`${player.player_name || 'p'}-${idx}`}>
-                  {PLAYER_COLUMNS.map((col) => {
-                    const raw = player[col.key]
-                    if (col.key === 'player_name') {
+              {players.map((player, idx) => {
+                const name = formatPlayerName(player.player_name)
+                const pos = playerPosition(player)
+                const badge = injuryBadge(player)
+                return (
+                  <tr key={`${player.player_id || name}-${idx}`}>
+                    {columns.map((col) => {
+                      if (col.id === 'player') {
+                        return (
+                          <td key={col.id} className="player-col">
+                            <span className="player-cell">
+                              <PlayerPhoto
+                                name={name === '—' ? 'Player' : name}
+                                playerId={
+                                  typeof player.player_id === 'number'
+                                    ? player.player_id
+                                    : undefined
+                                }
+                                photoUrl={
+                                  typeof player.photo_url === 'string'
+                                    ? player.photo_url
+                                    : undefined
+                                }
+                                size={28}
+                              />
+                              <span className="player-identity">
+                                <span className="player-name">{name}</span>
+                                {pos ? <span className="player-pos"> · {pos}</span> : null}
+                                {badge ? <span className="player-injury">{badge}</span> : null}
+                              </span>
+                            </span>
+                          </td>
+                        )
+                      }
                       return (
-                        <td key={col.key}>
-                          <span className="player-cell">
-                            <PlayerPhoto
-                              name={displayText(player.player_name, 'Player')}
-                              playerId={typeof player.player_id === 'number' ? player.player_id : undefined}
-                              photoUrl={typeof player.photo_url === 'string' ? player.photo_url : undefined}
-                              size={32}
-                            />
-                            <span>{displayText(raw, '—')}</span>
-                          </span>
+                        <td key={col.id} className="num">
+                          {boxScoreCell(player, col.id)}
                         </td>
                       )
-                    }
-                    const isName = col.key === 'availability' || col.key === 'injury_status'
-                    return (
-                      <td key={col.key}>
-                        {isName ? displayText(raw, '—') : formatNumber(raw, 1)}
-                      </td>
-                    )
-                  })}
-                </tr>
-              ))}
+                    })}
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
       )}
+    </div>
+  )
+}
+
+function TeamSwitcher({
+  awayLabel,
+  homeLabel,
+  value,
+  onChange,
+}: {
+  awayLabel: string
+  homeLabel: string
+  value: 'away' | 'home' | 'h2h'
+  onChange: (next: 'away' | 'home' | 'h2h') => void
+}) {
+  const opts: Array<{ id: 'away' | 'home' | 'h2h'; label: string }> = [
+    { id: 'away', label: awayLabel },
+    { id: 'home', label: homeLabel },
+    { id: 'h2h', label: 'Head-to-head' },
+  ]
+  return (
+    <div className="seg-toggle team-switcher" role="tablist" aria-label="Team view">
+      {opts.map((opt) => (
+        <button
+          key={opt.id}
+          type="button"
+          role="tab"
+          aria-selected={value === opt.id}
+          className={value === opt.id ? 'seg active' : 'seg'}
+          onClick={() => onChange(opt.id)}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function formatHeadlineWhen(raw: unknown): string {
+  const text = displayText(raw).trim()
+  if (!text) return ''
+  const parsed = new Date(text)
+  if (Number.isNaN(parsed.getTime())) return text
+  return parsed.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  })
+}
+
+function GameHeadlines({ items }: { items: Headline[] }) {
+  if (!items.length) return null
+  return (
+    <div className="game-headlines">
+      <h3>Recent headlines</h3>
+      <ul className="game-headline-list">
+        {items.map((h, idx) => {
+          const title = displayText(h.title, 'Headline')
+          const source = h.source != null ? displayText(h.source) : ''
+          const when = formatHeadlineWhen(h.published_at)
+          const meta = [source, when].filter(Boolean).join(' · ')
+          const quote = h.quote != null ? displayText(h.quote).trim() : ''
+          const showQuote = Boolean(quote) && quote.toLowerCase() !== title.toLowerCase()
+          const body = (
+            <>
+              <p className="game-headline-title">{title}</p>
+              {meta ? <p className="game-headline-meta">{meta}</p> : null}
+              {showQuote ? <p className="muted quote">{quote}</p> : null}
+            </>
+          )
+          return (
+            <li key={`${title}-${idx}`}>
+              {h.url ? (
+                <a className="game-headline-row" href={h.url} target="_blank" rel="noreferrer">
+                  {body}
+                </a>
+              ) : (
+                <div className="game-headline-row static">{body}</div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+function TopPickCard({
+  rec,
+  roster,
+}: {
+  rec: TopRecommendation
+  roster?: PlayerProjection[]
+}) {
+  const name = formatPlayerName(rec.player_name)
+  const matched = roster?.find(
+    (p) =>
+      formatPlayerName(p.player_name).toLowerCase() === name.toLowerCase() ||
+      (rec.player_id != null && p.player_id === rec.player_id),
+  )
+  const playerId =
+    typeof rec.player_id === 'number'
+      ? rec.player_id
+      : typeof matched?.player_id === 'number'
+        ? matched.player_id
+        : undefined
+  const photoUrl =
+    typeof rec.photo_url === 'string'
+      ? rec.photo_url
+      : typeof matched?.photo_url === 'string'
+        ? matched.photo_url
+        : undefined
+  const stat = displayText(rec.stat, 'PTS')
+  const value = displayText(rec.projected_value, '—')
+  return (
+    <div className="top-pick">
+      <p className="top-pick-label">Top recommendation</p>
+      <div className="top-pick-row">
+        <PlayerPhoto
+          name={name === '—' ? 'Player' : name}
+          playerId={playerId}
+          photoUrl={photoUrl}
+          size={56}
+        />
+        <div className="top-pick-copy">
+          <p className="top-pick-name">{name}</p>
+          <p className="top-pick-stat">
+            {stat} <strong>{value}</strong>
+            {rec.confidence_pct != null ? (
+              <span className="top-pick-conf"> · {formatNumber(rec.confidence_pct, 0)}% conf</span>
+            ) : null}
+          </p>
+        </div>
+      </div>
     </div>
   )
 }
@@ -189,10 +403,18 @@ export default function GameDetail() {
   const model = (searchParams.get('model') as ModelChoice) || defaultModel()
 
   const [result, setResult] = useState<TeamPredictionResponse | null>(null)
+  const [liveGame, setLiveGame] = useState<LiveGame | null>(null)
+  const [liveBox, setLiveBox] = useState<LiveBoxscoreResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [explainOpen, setExplainOpen] = useState(false)
+  const [projTab, setProjTab] = useState<'away' | 'home' | 'h2h'>('away')
+  const [liveTab, setLiveTab] = useState<'away' | 'home' | 'h2h'>('away')
 
   const validIds = Number.isFinite(homeId) && Number.isFinite(awayId) && homeId > 0 && awayId > 0
+  const closeAdvanced = useCallback(() => setAdvancedOpen(false), [])
+  const closeExplain = useCallback(() => setExplainOpen(false), [])
 
   useEffect(() => {
     if (!validIds || !gameId) {
@@ -203,31 +425,68 @@ export default function GameDetail() {
 
     let cancelled = false
     setLoading(true)
-    withMinDuration(
-      predictTeam({
-        home_team_id: homeId,
-        away_team_id: awayId,
-        game_id: gameId,
-        model,
-        include_player_projection: true,
-        include_headlines: true,
-      }),
-    )
-      .then((payload) => {
+    setResult(null)
+    setLiveBox(null)
+    setError(null)
+
+    ;(async () => {
+      let matched: LiveGame | null = null
+      try {
+        const livePayload = await fetchLiveGames()
+        matched = matchLiveGame(livePayload.games || [], gameId, homeId, awayId)
+        if (!cancelled) setLiveGame(matched)
+      } catch {
+        if (!cancelled) setLiveGame(null)
+      }
+
+      const status = String(matched?.status || '').toLowerCase()
+      const isLiveOrFinal = status === 'live' || status === 'final'
+
+      if (isLiveOrFinal && matched) {
+        if (!cancelled) {
+          setError(LIVE_RESTRICT_MSG)
+          setResult(null)
+        }
+        const eventId = String(matched.espn_event_id || matched.game_id || gameId)
+        try {
+          const box = await fetchLiveBoxscore(eventId)
+          if (!cancelled) setLiveBox(box)
+        } catch (err) {
+          if (!cancelled) {
+            setLiveBox(null)
+            // Keep restriction message; append box fetch failure lightly via console only.
+            console.warn(err)
+          }
+        }
+        if (!cancelled) setLoading(false)
+        return
+      }
+
+      try {
+        const payload = await withMinDuration(
+          predictTeam({
+            home_team_id: homeId,
+            away_team_id: awayId,
+            game_id: gameId,
+            model,
+            include_player_projection: true,
+            include_headlines: true,
+          }),
+        )
         if (!cancelled) {
           setResult(payload)
           setError(null)
         }
-      })
-      .catch((err: Error) => {
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Prediction failed'
         if (!cancelled) {
           setResult(null)
-          setError(err.message || 'Prediction failed')
+          setError(message)
         }
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) setLoading(false)
-      })
+      }
+    })()
 
     return () => {
       cancelled = true
@@ -238,8 +497,14 @@ export default function GameDetail() {
   const game = result?.game
   const advisory = result?.advisory
 
-  const away = getTeamMeta(awayId, game?.away_team_name)
-  const home = getTeamMeta(homeId, game?.home_team_name)
+  const away = getTeamMeta(
+    awayId,
+    game?.away_team_name || liveGame?.away_team_abbr || liveGame?.away?.name,
+  )
+  const home = getTeamMeta(
+    homeId,
+    game?.home_team_name || liveGame?.home_team_abbr || liveGame?.home?.name,
+  )
 
   const summary = useMemo(() => {
     if (!report || !game) return null
@@ -248,12 +513,27 @@ export default function GameDetail() {
     const favoredHome = homeProb >= awayProb
     const winProb = Math.max(homeProb, awayProb)
     return {
-      favored: favoredHome ? game.home_team_name || displayTeamName(home) : game.away_team_name || displayTeamName(away),
+      favored: favoredHome
+        ? game.home_team_name || displayTeamName(home)
+        : game.away_team_name || displayTeamName(away),
       winProb,
       band: confidenceBand(winProb),
       edge: Math.abs(homeProb - awayProb),
     }
   }, [report, game, home, away])
+
+  const highlights = useMemo(
+    () => briefHighlights(displayText(advisory?.narrative)),
+    [advisory?.narrative],
+  )
+
+  const homeBlock = result?.projected_player_performance?.home
+  const awayBlock = result?.projected_player_performance?.away
+  const homePlayers = homeBlock?.players || []
+  const awayPlayers = awayBlock?.players || []
+
+  const liveAwayPlayers = liveBox?.away?.players || []
+  const liveHomePlayers = liveBox?.home?.players || []
 
   function onModelChange(next: ModelChoice) {
     const nextParams = new URLSearchParams(searchParams)
@@ -261,13 +541,20 @@ export default function GameDetail() {
     setSearchParams(nextParams)
   }
 
+  const liveStatus = String(liveGame?.status || liveBox?.status || '').toLowerCase()
+  const showingLiveBox = Boolean(liveBox && (liveStatus === 'live' || liveStatus === 'final'))
+
   const rightRail = (
     <>
       <div className="rail-card rail-card-compact">
         <h2>Model</h2>
         <label className="field">
           <span>Prediction model</span>
-          <select value={model} onChange={(e) => onModelChange(e.target.value as ModelChoice)}>
+          <select
+            value={model}
+            onChange={(e) => onModelChange(e.target.value as ModelChoice)}
+            disabled={showingLiveBox}
+          >
             <option value="champion">Champion</option>
             <option value="tree">Tree</option>
             <option value="baseline">Baseline</option>
@@ -293,6 +580,14 @@ export default function GameDetail() {
     return <PageSkeleton variant="detail" />
   }
 
+  const awayName = game?.away_team_name || liveGame?.away?.name || displayTeamName(away)
+  const homeName = game?.home_team_name || liveGame?.home?.name || displayTeamName(home)
+  const headerDate =
+    game?.game_date ||
+    liveGame?.game_date ||
+    liveGame?.status_detail ||
+    (showingLiveBox ? 'Live game' : 'Scheduled game')
+
   return (
     <AppShell rightRail={rightRail}>
       <div className="feed detail-feed">
@@ -300,33 +595,85 @@ export default function GameDetail() {
           <Link to="/">← Slate</Link>
         </nav>
 
-        <header className="match-header">
-          <p className="eyebrow">{game?.game_date || 'Scheduled game'}</p>
+        <Reveal as="header" className="match-header">
+          <p className="eyebrow">{headerDate}</p>
           <div className="match-teams">
             <div className="match-side">
-              <TeamLogo abbr={away.abbr} teamId={away.teamId} name={game?.away_team_name} size="lg" />
+              <TeamLogo abbr={away.abbr} teamId={away.teamId} name={awayName} size="lg" />
               <div>
                 <p className="match-abbr">{away.abbr}</p>
-                <h1>{game?.away_team_name || displayTeamName(away)}</h1>
+                <h1>{awayName}</h1>
+                {showingLiveBox && liveGame?.away_score != null ? (
+                  <p className="match-live-score">{liveGame.away_score}</p>
+                ) : null}
               </div>
             </div>
             <span className="at">@</span>
             <div className="match-side">
-              <TeamLogo abbr={home.abbr} teamId={home.teamId} name={game?.home_team_name} size="lg" />
+              <TeamLogo abbr={home.abbr} teamId={home.teamId} name={homeName} size="lg" />
               <div>
                 <p className="match-abbr">{home.abbr}</p>
-                <h1>{game?.home_team_name || displayTeamName(home)}</h1>
+                <h1>{homeName}</h1>
+                {showingLiveBox && liveGame?.home_score != null ? (
+                  <p className="match-live-score">{liveGame.home_score}</p>
+                ) : null}
               </div>
             </div>
           </div>
-          <p className="lede">Game {gameId}</p>
-        </header>
+          <p className="lede">
+            Game {gameId}
+            {liveGame?.status_detail ? ` · ${liveGame.status_detail}` : ''}
+          </p>
+        </Reveal>
 
         {error && <p className="status error">{error}</p>}
 
+        {showingLiveBox && (
+          <Reveal as="section" className="players" aria-label="Live box score">
+            <div className="section-head">
+              <h2>{liveStatus === 'final' ? 'Final box score' : 'Live box score'}</h2>
+              <TeamSwitcher
+                awayLabel={away.abbr}
+                homeLabel={home.abbr}
+                value={liveTab}
+                onChange={setLiveTab}
+              />
+            </div>
+            {liveTab === 'away' && (
+              <BoxScoreTable title={`Away · ${awayName}`} players={liveAwayPlayers} />
+            )}
+            {liveTab === 'home' && (
+              <BoxScoreTable title={`Home · ${homeName}`} players={liveHomePlayers} />
+            )}
+            {liveTab === 'h2h' && (
+              <HeadToHeadCompare
+                awayAbbr={away.abbr}
+                homeAbbr={home.abbr}
+                awayTeamId={away.teamId}
+                homeTeamId={home.teamId}
+                awayName={awayName}
+                homeName={homeName}
+                awayPlayers={liveAwayPlayers}
+                homePlayers={liveHomePlayers}
+                awayTotals={liveBox?.away?.totals}
+                homeTotals={liveBox?.home?.totals}
+                awayScore={liveGame?.away_score}
+                homeScore={liveGame?.home_score}
+                statusLabel={
+                  liveStatus === 'final'
+                    ? 'Final'
+                    : liveStatus === 'live'
+                      ? liveGame?.status_detail || 'Live'
+                      : 'Live'
+                }
+              />
+            )}
+          </Reveal>
+        )}
+
         {!error && report && game && (
           <>
-            <section className="prob-grid" aria-label="Win probabilities">
+            <Reveal as="section" className="prob-grid" aria-label="Win probabilities">
               <article className="prob-card" style={{ borderTop: `3px solid ${home.primary}` }}>
                 <p className="prob-label">Home win · {home.abbr}</p>
                 <p className="prob-value">{formatPct(report.home_win_probability)}</p>
@@ -346,7 +693,7 @@ export default function GameDetail() {
                     : '—'}
                 </p>
               </article>
-            </section>
+            </Reveal>
 
             {report.home_win_ci_low != null && report.home_win_ci_high != null && (
               <p className="muted ci-line">
@@ -358,96 +705,176 @@ export default function GameDetail() {
             )}
 
             {advisory && (
-              <section className="brief" aria-label="Advisory brief">
-                <h2>Game brief</h2>
-                <p className="narrative">{displayText(advisory.narrative, 'No narrative available.')}</p>
-
-                {!!advisory.confidence_drivers?.length && (
-                  <div className="drivers">
-                    <h3>Confidence drivers</h3>
-                    <ul>
-                      {advisory.confidence_drivers.map((driver, idx) => {
-                        const factor = displayText(driver.factor, `Driver ${idx + 1}`)
-                        const impact = displayText(driver.impact)
-                        const detail = displayText(driver.detail)
-                        return (
-                          <li key={`${factor}-${idx}`}>
-                            <strong>{factor}</strong>
-                            {impact ? ` · ${impact}` : ''}
-                            {detail ? ` — ${detail}` : ''}
-                          </li>
-                        )
-                      })}
-                    </ul>
-                  </div>
-                )}
-
+              <Reveal as="section" className="brief" aria-label="Advisory brief">
                 {advisory.top_recommendation && (
-                  <div className="rec">
-                    <p>
-                      Top recommendation:{' '}
-                      <strong>{displayText(advisory.top_recommendation.player_name, 'Player')}</strong>{' '}
-                      {displayText(advisory.top_recommendation.stat)}{' '}
-                      {displayText(advisory.top_recommendation.projected_value)}
-                      {advisory.top_recommendation.confidence_pct != null
-                        ? ` (${advisory.top_recommendation.confidence_pct}% conf)`
-                        : ''}
-                    </p>
-                    {advisory.top_recommendation.reason != null && (
-                      <p className="muted">{displayText(advisory.top_recommendation.reason)}</p>
-                    )}
-                  </div>
+                  <TopPickCard
+                    rec={advisory.top_recommendation}
+                    roster={[...awayPlayers, ...homePlayers]}
+                  />
                 )}
 
-                {!!advisory.recent_headlines?.length && (
-                  <div className="headlines">
-                    <h3>Recent headlines</h3>
-                    <ul>
-                      {advisory.recent_headlines.map((h, idx) => (
-                        <li key={`${displayText(h.title)}-${idx}`}>
-                          {h.url ? (
-                            <a href={h.url} target="_blank" rel="noreferrer">
-                              {displayText(h.title, 'Headline')}
-                            </a>
-                          ) : (
-                            <span>{displayText(h.title, 'Headline')}</span>
-                          )}
-                          {h.source != null ? (
-                            <span className="muted"> ({displayText(h.source)})</span>
-                          ) : null}
-                          {h.quote != null ? (
-                            <p className="muted quote">{displayText(h.quote)}</p>
-                          ) : null}
-                        </li>
+                <div className="brief-main">
+                  <h2>Game brief</h2>
+                  {highlights.length ? (
+                    <ul className="brief-points">
+                      {highlights.map((line) => (
+                        <li key={line}>{line}</li>
                       ))}
                     </ul>
-                  </div>
+                  ) : (
+                    <p className="narrative">
+                      {displayText(advisory.narrative, 'No narrative available.')}
+                    </p>
+                  )}
+
+                  {!!advisory.confidence_drivers?.length && (
+                    <div className="drivers-summary">
+                      <h3>Confidence drivers</h3>
+                      <div className="driver-chips">
+                        {advisory.confidence_drivers.slice(0, 4).map((driver, idx) => {
+                          const factor = humanizeKey(driver.factor, `Driver ${idx + 1}`)
+                          const impact = humanizeImpact(driver.impact)
+                          const tone = String(driver.impact || '').toLowerCase()
+                          const chipClass =
+                            tone === 'positive'
+                              ? 'driver-chip pos'
+                              : tone === 'negative'
+                                ? 'driver-chip neg'
+                                : 'driver-chip'
+                          return (
+                            <span key={`${factor}-${idx}`} className={chipClass}>
+                              {factor}
+                              {impact ? ` · ${impact}` : ''}
+                            </span>
+                          )
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        className="ghost-btn"
+                        onClick={() => setAdvancedOpen(true)}
+                      >
+                        Advanced
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {!!advisory.recent_headlines?.length && (
+                  <GameHeadlines items={advisory.recent_headlines} />
                 )}
-              </section>
+              </Reveal>
             )}
 
-            <section className="split" aria-label="Explainability">
-              <h2>Top explainability features</h2>
+            <Reveal as="section" className="players" aria-label="Player projections">
+              <div className="section-head">
+                <h2>Player projections</h2>
+                <TeamSwitcher
+                  awayLabel={away.abbr}
+                  homeLabel={home.abbr}
+                  value={projTab}
+                  onChange={setProjTab}
+                />
+              </div>
+              {projTab === 'away' && (
+                <ProjectionPanel
+                  title={`Away · ${game.away_team_name || away.abbr}`}
+                  block={awayBlock}
+                />
+              )}
+              {projTab === 'home' && (
+                <ProjectionPanel
+                  title={`Home · ${game.home_team_name || home.abbr}`}
+                  block={homeBlock}
+                />
+              )}
+              {projTab === 'h2h' && (
+                <HeadToHeadCompare
+                  awayAbbr={away.abbr}
+                  homeAbbr={home.abbr}
+                  awayTeamId={away.teamId}
+                  homeTeamId={home.teamId}
+                  awayName={game.away_team_name || awayName}
+                  homeName={game.home_team_name || homeName}
+                  awayPlayers={awayPlayers}
+                  homePlayers={homePlayers}
+                  awayTotals={awayBlock?.totals}
+                  homeTotals={homeBlock?.totals}
+                  statusLabel="Projected"
+                />
+              )}
+            </Reveal>
+
+            <Reveal as="section" className="explain-footer" aria-label="Explainability">
+              <button
+                type="button"
+                className="ghost-btn ghost-btn-block"
+                onClick={() => setExplainOpen(true)}
+              >
+                Top explainability features
+              </button>
+            </Reveal>
+
+            <Sheet open={advancedOpen} title="Advanced drivers" onClose={closeAdvanced}>
+              {!advisory?.confidence_drivers?.length ? (
+                <p className="muted">No advanced drivers.</p>
+              ) : (
+                <ul className="advanced-list">
+                  {advisory.confidence_drivers.map((driver, idx) => {
+                    const factor = humanizeKey(driver.factor, `Driver ${idx + 1}`)
+                    const impact = humanizeImpact(driver.impact)
+                    const detail = displayText(driver.detail)
+                    return (
+                      <li key={`${factor}-${idx}`}>
+                        <p className="advanced-title">
+                          {factor}
+                          {impact ? <span className="muted"> · {impact}</span> : null}
+                        </p>
+                        {detail ? <p className="muted advanced-detail">{detail}</p> : null}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+              {advisory?.top_recommendation?.reason ? (
+                <p className="muted advanced-detail" style={{ marginTop: '1rem' }}>
+                  {displayText(advisory.top_recommendation.reason)}
+                </p>
+              ) : null}
+            </Sheet>
+
+            <Sheet open={explainOpen} title="Top explainability features" onClose={closeExplain}>
               <div className="split-grid">
                 <ExplainTable title={`Home · ${home.abbr}`} block={result.explainability?.home} />
                 <ExplainTable title={`Away · ${away.abbr}`} block={result.explainability?.away} />
               </div>
-            </section>
-
-            <section className="players" aria-label="Player projections">
-              <h2>Player projections</h2>
-              <PlayerTable
-                title={`Home · ${game.home_team_name || home.abbr}`}
-                block={result.projected_player_performance?.home}
-              />
-              <PlayerTable
-                title={`Away · ${game.away_team_name || away.abbr}`}
-                block={result.projected_player_performance?.away}
-              />
-            </section>
+            </Sheet>
           </>
         )}
       </div>
     </AppShell>
+  )
+}
+
+function ProjectionPanel({
+  title,
+  block,
+}: {
+  title: string
+  block?: TeamProjectionBlock
+}) {
+  const players = block?.players || []
+  const contextLine = formatContextAdjustment(block?.context_adjustment)
+  const meta = [
+    block?.projection_method != null ? displayText(block.projection_method) : '',
+    contextLine ? `Context: ${contextLine}` : '',
+  ].filter(Boolean)
+  return (
+    <BoxScoreTable
+      title={title}
+      players={players}
+      metaLines={meta}
+      note={block?.coverage_note != null ? displayText(block.coverage_note) : undefined}
+    />
   )
 }

@@ -6,6 +6,15 @@ export function nbaPhotoUrl(personId: number): string {
   return `https://cdn.nba.com/headshots/nba/latest/260x190/${personId}.png`
 }
 
+function nbaPhotoFallbacks(personId: number, preferred?: string | null): string[] {
+  const urls = [
+    preferred || '',
+    nbaPhotoUrl(personId),
+    `https://ak-static.cms.nba.com/wp-content/uploads/headshots/nba/latest/260x190/${personId}.png`,
+  ]
+  return [...new Set(urls.filter(Boolean))]
+}
+
 export default function PlayerPhoto({
   name,
   teamAbbr,
@@ -22,16 +31,18 @@ export default function PlayerPhoto({
   size?: number
 }) {
   const meta = getTeamMeta(teamAbbr)
-  const resolved = useMemo(() => {
-    if (photoUrl) return photoUrl
-    if (playerId && playerId > 0) return nbaPhotoUrl(playerId)
-    return null
+  const candidates = useMemo(() => {
+    if (playerId && playerId > 0) return nbaPhotoFallbacks(playerId, photoUrl)
+    return photoUrl ? [photoUrl] : []
   }, [photoUrl, playerId])
-  const [failed, setFailed] = useState(!resolved)
+  const [idx, setIdx] = useState(0)
+  const resolved = candidates[idx] || null
+  const [failed, setFailed] = useState(candidates.length === 0)
 
   useEffect(() => {
-    setFailed(!resolved)
-  }, [resolved])
+    setIdx(0)
+    setFailed(candidates.length === 0)
+  }, [candidates])
   const initials = name
     .split(/\s+/)
     .map((p) => p[0])
@@ -49,7 +60,10 @@ export default function PlayerPhoto({
         height={size}
         loading="lazy"
         referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
+        onError={() => {
+          if (idx + 1 < candidates.length) setIdx((v) => v + 1)
+          else setFailed(true)
+        }}
       />
     )
   }

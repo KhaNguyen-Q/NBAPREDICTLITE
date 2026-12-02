@@ -22,6 +22,7 @@ except Exception:
     xgb = None
 
 from scripts.team_utils import find_team_profile
+from api.services.live_boxscore import get_live_boxscore
 from api.services.live_scores import get_live_games
 from api.services.player_photos import attach_photo_url, resolve_player_photo
 from api.services.standings import get_standings
@@ -59,22 +60,34 @@ MONITORING_REPORT_PATH = os.path.join('reports', 'monitoring_report.json')
 PREDICTION_LOG_PATH = os.path.join('reports', 'prediction_log.csv')
 PREDICTION_QUALITY_REPORT_PATH = os.path.join('reports', 'prediction_quality_report.json')
 CHAMPION_MODEL_PATH = os.path.join('models', 'champion_team_model.pkl')
+TREE_CALIBRATION_PATH = os.path.join('models', 'tree_probability_calibration.json')
 SCHEDULE_SOURCE_STATUS_PATH = os.path.join('data', 'raw', 'schedule_source_status.json')
 PIPELINE_STATUS_PATH = os.path.join('data', 'raw', 'pipeline_status_latest.json')
 AVAILABILITY_STALE_HOURS = float(os.environ.get("AVAILABILITY_STALE_HOURS", "12"))
 STRICT_STARTUP_CHECKS = os.environ.get("STRICT_STARTUP_CHECKS", "1").strip().lower() in {"1", "true", "yes"}
-# Default off for web cold-start; slim HistGBM artifact is ~0.4MB if enabled.
-LOAD_PLAYER_MODEL = os.environ.get("LOAD_PLAYER_MODEL", "0").strip().lower() in {"1", "true", "yes"}
+# Slim HistGBM player artifact (~0.4MB). Default ON when the file exists so
+# projections are never silent equal-split placeholders. Set LOAD_PLAYER_MODEL=0 to force off.
+_LOAD_PLAYER_ENV = os.environ.get("LOAD_PLAYER_MODEL", "").strip().lower()
+if _LOAD_PLAYER_ENV in {"0", "false", "no"}:
+    LOAD_PLAYER_MODEL = False
+elif _LOAD_PLAYER_ENV in {"1", "true", "yes"}:
+    LOAD_PLAYER_MODEL = True
+else:
+    LOAD_PLAYER_MODEL = os.path.exists(PLAYER_MODEL_PATH)
 SERVE_PROFILE = os.environ.get("SERVE_PROFILE", "full").strip().lower()  # full | web
 TEAM_CONFIDENCE_Z = float(os.environ.get("TEAM_CONFIDENCE_Z", "1.28"))
 PLAYER_CONFIDENCE_Z = float(os.environ.get("PLAYER_CONFIDENCE_Z", "1.28"))
 NEWS_MAX_AGE_DAYS = int(os.environ.get("NEWS_MAX_AGE_DAYS", "3"))
-_DEFAULT_INCLUDE_PLAYER_PROJECTION = SERVE_PROFILE != "web"
+PLAYER_MINUTES_TARGET = float(os.environ.get("PLAYER_MINUTES_TARGET", "240"))
+PLAYER_MINUTES_CAP = float(os.environ.get("PLAYER_MINUTES_CAP", "42"))
+# Prefer player projections whenever the model (or form heuristic) can serve them.
+_DEFAULT_INCLUDE_PLAYER_PROJECTION = True
 
 baseline_model = None
 tree_model = None
 champion_model = None
 player_projection_artifact = None
+tree_probability_temperature = None
 
 if os.path.exists(MODEL_PATH):
     try:
@@ -100,17 +113,40 @@ if LOAD_PLAYER_MODEL and os.path.exists(PLAYER_MODEL_PATH):
     except Exception:
         player_projection_artifact = None
 
+if os.path.exists(TREE_CALIBRATION_PATH):
+    try:
+        with open(TREE_CALIBRATION_PATH, "r", encoding="utf-8") as _cal_fh:
+            _cal = json.load(_cal_fh)
+        _t = float(_cal.get("temperature", 0) or 0)
+        if _t > 0:
+            tree_probability_temperature = _t
+    except Exception:
+        tree_probability_temperature = None
+
+# Prefer champion when present (matches frontend defaultModel); override with DEFAULT_TEAM_MODEL.
+_DEFAULT_TEAM_MODEL_ENV = os.environ.get("DEFAULT_TEAM_MODEL", "").strip().lower()
+if _DEFAULT_TEAM_MODEL_ENV in {"baseline", "tree", "champion"}:
+    DEFAULT_TEAM_MODEL = _DEFAULT_TEAM_MODEL_ENV
+elif champion_model is not None:
+    DEFAULT_TEAM_MODEL = "champion"
+elif baseline_model is not None:
+    DEFAULT_TEAM_MODEL = "baseline"
+elif tree_model is not None:
+    DEFAULT_TEAM_MODEL = "tree"
+else:
+    DEFAULT_TEAM_MODEL = "baseline"
+
 
 class PredictionRequest(BaseModel):
     features: Dict[str, float]
-    model: Optional[str] = 'baseline'
+    model: Optional[str] = None
 
 
 class TeamPredictionRequest(BaseModel):
     home_team_id: int
     away_team_id: int
     game_id: Optional[str] = None
-    model: Optional[str] = 'baseline'
+    model: Optional[str] = None
     include_player_projection: bool = _DEFAULT_INCLUDE_PLAYER_PROJECTION
     include_headlines: bool = True
 
@@ -140,7 +176,7 @@ def _estimator_feature_names(model):
 
 
 def _resolve_model(model_name: str):
-    model_choice = (model_name or 'baseline').lower()
+    model_choice = (model_name or DEFAULT_TEAM_MODEL or 'baseline').lower()
     if model_choice == 'tree':
         model = tree_model
     elif model_choice == 'champion':
@@ -151,6 +187,17 @@ def _resolve_model(model_name: str):
     if model is None:
         raise HTTPException(status_code=503, detail='Requested model is not available')
     return model_choice, model
+
+
+def _apply_tree_temperature(probability: float) -> float:
+    """Soft-calibrate XGB probabilities when models/tree_probability_calibration.json is present."""
+    if tree_probability_temperature is None:
+        return float(probability)
+    eps = 1e-6
+    p = min(max(float(probability), eps), 1.0 - eps)
+    logit = float(np.log(p / (1.0 - p)))
+    z = logit / float(tree_probability_temperature)
+    return float(1.0 / (1.0 + np.exp(-z)))
 
 
 def _predict_from_features(model_name: str, features: Dict[str, float]):
@@ -165,6 +212,8 @@ def _predict_from_features(model_name: str, features: Dict[str, float]):
     else:
         feature_vector = [float(value) for value in features.values()]
         probability = float(estimator.predict_proba([feature_vector])[0][1])
+    if model_choice == 'tree':
+        probability = _apply_tree_temperature(probability)
     prediction = int(probability >= 0.5)
     return {
         'model': model_choice,
@@ -436,11 +485,88 @@ def _model_features_from_team_row(
     return base_features
 
 
+def _recent_player_form_lookup(team_id: int) -> Dict[int, Dict[str, float]]:
+    """Per-player last-10 means from game logs (never a uniform roster split)."""
+    if not os.path.exists(PLAYER_LOGS_PATH):
+        return {}
+    try:
+        logs = pd.read_csv(PLAYER_LOGS_PATH)
+    except Exception:
+        return {}
+    if logs.empty or 'PLAYER_ID' not in logs.columns:
+        return {}
+    work = logs.copy()
+    work['PLAYER_ID'] = pd.to_numeric(work['PLAYER_ID'], errors='coerce')
+    if 'TEAM_ID' in work.columns:
+        work['TEAM_ID'] = pd.to_numeric(work['TEAM_ID'], errors='coerce')
+        team_logs = work[work['TEAM_ID'] == int(team_id)]
+        if not team_logs.empty:
+            work = team_logs
+    work = work.dropna(subset=['PLAYER_ID']).copy()
+    if work.empty:
+        return {}
+    if 'GAME_DATE' in work.columns:
+        work['GAME_DATE'] = pd.to_datetime(work['GAME_DATE'], errors='coerce')
+        work = work.sort_values(['PLAYER_ID', 'GAME_DATE'])
+    out: Dict[int, Dict[str, float]] = {}
+    for pid, grp in work.groupby('PLAYER_ID'):
+        tail = grp.tail(10)
+        mins = pd.to_numeric(tail.get('MIN'), errors='coerce')
+        pts = pd.to_numeric(tail.get('PTS'), errors='coerce')
+        reb = pd.to_numeric(tail.get('REB'), errors='coerce')
+        ast = pd.to_numeric(tail.get('AST'), errors='coerce')
+        out[int(pid)] = {
+            'min_last10': float(mins.mean()) if mins.notna().any() else 0.0,
+            'pts_last10': float(pts.mean()) if pts.notna().any() else 0.0,
+            'reb_last10': float(reb.mean()) if reb.notna().any() else 0.0,
+            'ast_last10': float(ast.mean()) if ast.notna().any() else 0.0,
+            'games_count': int(len(tail)),
+        }
+    return out
+
+
+def _normalize_team_minutes_budget(players, target_minutes=None, per_player_cap=None):
+    """Scale Available minutes toward ~240 and cap individuals (AT6)."""
+    target = float(PLAYER_MINUTES_TARGET if target_minutes is None else target_minutes)
+    cap = float(PLAYER_MINUTES_CAP if per_player_cap is None else per_player_cap)
+    if not players:
+        return players
+    active = [
+        p for p in players
+        if float(p.get('availability_multiplier', 0.0) or 0.0) > 0.0
+        and str(p.get('availability', '')).lower() != 'out'
+    ]
+    if not active:
+        return players
+    for p in active:
+        p['projected_minutes'] = min(cap, max(0.0, float(p.get('projected_minutes', 0.0) or 0.0)))
+    total = sum(float(p.get('projected_minutes', 0.0) or 0.0) for p in active)
+    if total <= 0:
+        share = target / max(len(active), 1)
+        for p in active:
+            p['projected_minutes'] = round(min(cap, share), 2)
+        return players
+    if total < 220.0 or total > 260.0:
+        scale = target / total
+        for p in active:
+            p['projected_minutes'] = round(min(cap, float(p['projected_minutes']) * scale), 2)
+        # Second pass if caps shrink the total again
+        total2 = sum(float(p.get('projected_minutes', 0.0) or 0.0) for p in active)
+        if total2 > 0 and (total2 < 220.0 or total2 > 260.0):
+            scale2 = target / total2
+            for p in active:
+                p['projected_minutes'] = round(min(cap, float(p['projected_minutes']) * scale2), 2)
+    return players
+
+
 def _player_projection_for_team(team_id: int, team_row: pd.Series, game_date=None):
     players_path = PLAYERS_RAW_PATH
-    injuries_path = INJURIES_RAW_PATH
     if not os.path.exists(players_path):
-        return {'players': [], 'projection_method': 'unavailable: players_raw.csv not found'}
+        return {
+            'players': [],
+            'projection_method': 'unavailable: players_raw.csv not found',
+            'projection_status': 'unavailable',
+        }
 
     players = pd.read_csv(players_path)
     if 'TEAM_ID' in players.columns:
@@ -449,7 +575,11 @@ def _player_projection_for_team(team_id: int, team_row: pd.Series, game_date=Non
     else:
         players = pd.DataFrame()
     if players.empty:
-        return {'players': [], 'projection_method': 'unavailable: no roster rows for team'}
+        return {
+            'players': [],
+            'projection_method': 'unavailable: no roster rows for team',
+            'projection_status': 'unavailable',
+        }
 
     if 'PLAYER_NAME' not in players.columns and 'PLAYER_NAME.1' in players.columns:
         players['PLAYER_NAME'] = players['PLAYER_NAME.1']
@@ -483,9 +613,9 @@ def _player_projection_for_team(team_id: int, team_row: pd.Series, game_date=Non
     team_pts = _safe_float(team_row.get('pts_last10', 110.0), default=110.0)
     team_reb = _safe_float(team_row.get('reb_last10', 44.0), default=44.0)
     team_ast = _safe_float(team_row.get('ast_last10', 25.0), default=25.0)
+    form_by_id = _recent_player_form_lookup(team_id)
 
     projections = []
-    multipliers = []
     for _, player in players.iterrows():
         name = str(player.get('PLAYER_NAME', '')).strip() or 'Unknown'
         player_id = int(player['PLAYER_ID']) if 'PLAYER_ID' in player and pd.notna(player['PLAYER_ID']) else None
@@ -517,7 +647,20 @@ def _player_projection_for_team(team_id: int, team_row: pd.Series, game_date=Non
         else:
             availability_mult = 1.0
             availability = 'Available'
-        multipliers.append(availability_mult)
+
+        form = form_by_id.get(player_id, {}) if player_id is not None else {}
+        # Floor tiny shares so bench players with logs still differentiate; never uniform roster split.
+        raw_min = max(0.0, float(form.get('min_last10', 0.0) or 0.0))
+        raw_pts = max(0.0, float(form.get('pts_last10', 0.0) or 0.0))
+        raw_reb = max(0.0, float(form.get('reb_last10', 0.0) or 0.0))
+        raw_ast = max(0.0, float(form.get('ast_last10', 0.0) or 0.0))
+        if raw_min <= 0.0 and availability_mult > 0.0:
+            # Unknown form: tiny prior so they don't steal starter minutes equally.
+            raw_min = 4.0
+            raw_pts = max(1.5, team_pts / 40.0)
+            raw_reb = max(0.5, team_reb / 40.0)
+            raw_ast = max(0.3, team_ast / 40.0)
+
         projections.append({
             'player_id': player_id,
             'player_name': name,
@@ -526,27 +669,42 @@ def _player_projection_for_team(team_id: int, team_row: pd.Series, game_date=Non
             'injury_status': info['status'],
             'injury_return_date': info['return_date'],
             'availability_multiplier': availability_mult,
-            'projection_source': 'heuristic_fallback',
+            'projection_source': 'heuristic_role_split',
+            '_raw_min': raw_min * availability_mult,
+            '_raw_pts': raw_pts * availability_mult,
+            '_raw_reb': raw_reb * availability_mult,
+            '_raw_ast': raw_ast * availability_mult,
+            'form_games': int(form.get('game_count', 0) or 0),
         })
 
-    denom = max(sum(multipliers), 1.0)
-    base_min = 240.0 / denom
-    base_pts = team_pts / denom
-    base_reb = team_reb / denom
-    base_ast = team_ast / denom
+    weight_min = sum(p['_raw_min'] for p in projections) or 1.0
+    weight_pts = sum(p['_raw_pts'] for p in projections) or 1.0
+    weight_reb = sum(p['_raw_reb'] for p in projections) or 1.0
+    weight_ast = sum(p['_raw_ast'] for p in projections) or 1.0
 
     for player in projections:
-        mult = player['availability_multiplier']
-        player['projected_minutes'] = round(base_min * mult, 2)
-        player['projected_points'] = round(base_pts * mult, 2)
-        player['projected_rebounds'] = round(base_reb * mult, 2)
-        player['projected_assists'] = round(base_ast * mult, 2)
+        share_min = player['_raw_min'] / weight_min
+        share_pts = player['_raw_pts'] / weight_pts
+        share_reb = player['_raw_reb'] / weight_reb
+        share_ast = player['_raw_ast'] / weight_ast
+        player['projected_minutes'] = round(min(PLAYER_MINUTES_CAP, PLAYER_MINUTES_TARGET * share_min), 2)
+        player['projected_points'] = round(team_pts * share_pts, 2)
+        player['projected_rebounds'] = round(team_reb * share_reb, 2)
+        player['projected_assists'] = round(team_ast * share_ast, 2)
+        for key in ('_raw_min', '_raw_pts', '_raw_reb', '_raw_ast'):
+            player.pop(key, None)
 
+    projections = _normalize_team_minutes_budget(projections)
     projections = sorted(projections, key=lambda x: x['projected_points'], reverse=True)
     projections = [attach_photo_url(p) for p in projections]
     return {
         'players': projections,
-        'projection_method': 'Heuristic availability-adjusted split of recent team averages; upgrade with player game logs for production player-level accuracy.',
+        'totals': _projected_team_totals(projections, team_row),
+        'projection_method': (
+            'Role-weighted heuristic from player last-10 minutes/pts/reb/ast shares '
+            '(scaled to team totals); not an equal roster split.'
+        ),
+        'projection_status': 'degraded_heuristic',
     }
 
 
@@ -1089,6 +1247,7 @@ def _model_based_player_projection(team_id: int, game_date=None, opponent_team_i
         })
 
     projections = _redistribute_absence_impact(projections)
+    projections = _normalize_team_minutes_budget(projections)
     opp_factors = _opponent_adjustment_factors(opponent_team_id)
     projections = _apply_opponent_context(projections, opp_factors)
 
@@ -1108,6 +1267,8 @@ def _model_based_player_projection(team_id: int, game_date=None, opponent_team_i
             if is_two_stage else
             'Dedicated player model using player game logs (rolling form + rest + injury severity).'
         ),
+        'projection_status': 'player_model',
+        'player_model_loaded': True,
         'context_adjustment': {
             'absence_redistribution': True,
             'opponent_factors': opp_factors,
@@ -1123,6 +1284,128 @@ def _model_based_player_projection(team_id: int, game_date=None, opponent_team_i
     }
 
 
+def _projected_team_totals(players, team_row: Optional[pd.Series] = None) -> Dict[str, object]:
+    """
+    Team-level totals for H2H compare: sum player PTS/REB/AST and scale
+    recent team shooting/box rates to the projected point total.
+    """
+    active = [
+        p for p in (players or [])
+        if str(p.get('availability', 'Available')).lower() not in {'out', 'inactive'}
+    ]
+    if not active:
+        active = list(players or [])
+
+    def _sum(key: str) -> float:
+        return float(sum(_safe_float(p.get(key, 0.0), default=0.0) for p in active))
+
+    pts = _sum('projected_points')
+    reb = _sum('projected_rebounds')
+    ast = _sum('projected_assists')
+    minutes = _sum('projected_minutes')
+
+    totals: Dict[str, object] = {
+        'projected_points': round(pts, 1),
+        'points': round(pts, 1),
+        'projected_rebounds': round(reb, 1),
+        'rebounds': round(reb, 1),
+        'projected_assists': round(ast, 1),
+        'assists': round(ast, 1),
+        'projected_minutes': round(minutes, 1),
+        'minutes': round(minutes, 1),
+        'source': 'player_sum+scaled_team_rates',
+    }
+
+    row = team_row if team_row is not None else pd.Series(dtype=float)
+    hist_pts = _safe_float(row.get('pts_last10', row.get('PTS', 0.0)), default=0.0)
+    scale = (pts / hist_pts) if hist_pts > 1e-6 else 1.0
+    scale = max(0.5, min(1.6, scale))
+
+    def _scaled(keys, default=0.0):
+        for key in keys:
+            if key in row and pd.notna(row.get(key)):
+                return round(_safe_float(row.get(key), default=default) * scale, 1)
+        return None
+
+    fgm = _scaled(['FGM', 'fgm'])
+    fga = _scaled(['FGA', 'fga'])
+    fg3m = _scaled(['FG3M', 'fg3m'])
+    fg3a = _scaled(['FG3A', 'fg3a'])
+    ftm = _scaled(['FTM', 'ftm'])
+    fta = _scaled(['FTA', 'fta'])
+
+    def _rate(keys, default: float) -> float:
+        raw = _safe_float(row.get(keys[0], row.get(keys[1], default) if len(keys) > 1 else default), default=default)
+        if raw > 1.0:
+            raw = raw / 100.0
+        return float(raw)
+
+    # If box counts missing, synthesize from points + recent percentages.
+    if fgm is None or fga is None:
+        fg_pct = min(0.62, max(0.38, _rate(['fg_pct_last10', 'FG_PCT'], 0.46)))
+        # ~15% FT points, rest from FG; assume 2.15 pts per FGM blend.
+        ft_pts = pts * 0.15
+        fg_pts = max(0.0, pts - ft_pts)
+        fgm = round(fg_pts / 2.15, 1)
+        fga = round(fgm / max(0.35, fg_pct), 1) if fgm else 0.0
+    if fg3m is None or fg3a is None:
+        fg3_pct = min(0.45, max(0.28, _rate(['fg3_pct_last10', 'FG3_PCT'], 0.36)))
+        fg3a = round((fga or 0.0) * 0.39, 1)
+        fg3m = round(fg3a * fg3_pct, 1)
+    if ftm is None or fta is None:
+        ft_pct = min(0.92, max(0.65, _rate(['ft_pct_last10', 'FT_PCT'], 0.78)))
+        ftm = round(pts * 0.15, 1)
+        fta = round(ftm / max(0.5, ft_pct), 1) if ftm else 0.0
+
+    if fgm is not None and fga is not None:
+        totals.update({
+            'fgm': int(round(fgm)),
+            'fga': int(round(fga)),
+            'fg': f"{int(round(fgm))}-{int(round(fga))}",
+            'projected_fgm': int(round(fgm)),
+            'projected_fga': int(round(fga)),
+        })
+    if fg3m is not None and fg3a is not None:
+        totals.update({
+            'fg3m': int(round(fg3m)),
+            'fg3a': int(round(fg3a)),
+            'three': f"{int(round(fg3m))}-{int(round(fg3a))}",
+            'projected_fg3m': int(round(fg3m)),
+            'projected_fg3a': int(round(fg3a)),
+        })
+    if ftm is not None and fta is not None:
+        totals.update({
+            'ftm': int(round(ftm)),
+            'fta': int(round(fta)),
+            'ft': f"{int(round(ftm))}-{int(round(fta))}",
+            'projected_ftm': int(round(ftm)),
+            'projected_fta': int(round(fta)),
+        })
+
+    for out_key, keys in (
+        ('oreb', ['OREB', 'oreb']),
+        ('dreb', ['DREB', 'dreb']),
+        ('projected_steals', ['STL', 'stl']),
+        ('steals', ['STL', 'stl']),
+        ('projected_blocks', ['BLK', 'blk']),
+        ('blocks', ['BLK', 'blk']),
+        ('projected_turnovers', ['TOV', 'tov', 'TO']),
+        ('turnovers', ['TOV', 'tov', 'TO']),
+        ('projected_fouls', ['PF', 'pf']),
+        ('fouls', ['PF', 'pf']),
+    ):
+        val = _scaled(keys)
+        if val is not None:
+            totals[out_key] = int(round(val))
+
+    if 'oreb' in totals and 'dreb' not in totals and reb:
+        totals['dreb'] = max(0, int(round(reb - float(totals['oreb']))))
+    if 'dreb' in totals and 'oreb' not in totals and reb:
+        totals['oreb'] = max(0, int(round(reb - float(totals['dreb']))))
+
+    return totals
+
+
 def _merged_player_projection_for_team(
     team_id: int,
     team_row: pd.Series,
@@ -1135,12 +1418,19 @@ def _merged_player_projection_for_team(
     if not model_based:
         opp_factors = _opponent_adjustment_factors(opponent_team_id)
         fallback_players = _apply_opponent_context(fallback.get('players', []), opp_factors)
+        fallback_players = _normalize_team_minutes_budget(fallback_players)
         fallback['players'] = sorted(fallback_players, key=lambda x: float(x.get('projected_points', 0.0)), reverse=True)
+        fallback['totals'] = _projected_team_totals(fallback['players'], team_row)
         fallback['context_adjustment'] = {
             'absence_redistribution': False,
             'opponent_factors': opp_factors,
         }
-        fallback['coverage_note'] = 'Model unavailable for this team; using heuristic fallback for all players.'
+        fallback['coverage_note'] = (
+            'Player model not loaded; using role-weighted last-10 form heuristic '
+            '(not equal roster split).'
+        )
+        fallback['projection_status'] = fallback.get('projection_status') or 'degraded_heuristic'
+        fallback['player_model_loaded'] = player_projection_artifact is not None
         return fallback
 
     model_players = model_based.get('players', [])
@@ -1163,30 +1453,47 @@ def _merged_player_projection_for_team(
             merged['projected_assists'] = model_pred.get('projected_assists', merged.get('projected_assists'))
             if 'projected_minutes' in model_pred:
                 merged['projected_minutes'] = model_pred.get('projected_minutes')
+            for ci_key in (
+                'projected_minutes_ci_low', 'projected_minutes_ci_high',
+                'projected_points_ci_low', 'projected_points_ci_high',
+                'projected_rebounds_ci_low', 'projected_rebounds_ci_high',
+                'projected_assists_ci_low', 'projected_assists_ci_high',
+            ):
+                if ci_key in model_pred:
+                    merged[ci_key] = model_pred[ci_key]
             merged['projection_source'] = 'player_model'
             model_count += 1
             merged_players.append(merged)
         else:
             p2 = p.copy()
-            p2['projection_source'] = 'heuristic_fallback'
+            p2['projection_source'] = 'heuristic_role_split'
             fallback_count += 1
             merged_players.append(p2)
 
+    merged_players = _normalize_team_minutes_budget(merged_players)
     merged_players = sorted(
         merged_players,
         key=lambda x: float(x.get('projected_points', 0.0)),
         reverse=True
     )
     merged_players = [attach_photo_url(p) for p in merged_players]
+    status = 'player_model' if model_count > 0 and fallback_count == 0 else (
+        'player_model' if model_count >= max(1, fallback_count) else 'degraded_heuristic'
+    )
+    if model_count > 0:
+        status = 'player_model'
     return {
         'players': merged_players,
+        'totals': _projected_team_totals(merged_players, team_row),
         'projection_method': (
             f'Hybrid output: {model_method} where coverage exists, '
-            'heuristic fallback for uncovered players.'
+            'role-weighted last-10 form heuristic for uncovered players.'
         ),
         'coverage_note': (
             f"Model-covered players: {model_count}; fallback players: {fallback_count}."
         ),
+        'projection_status': status,
+        'player_model_loaded': True,
         'context_adjustment': model_based.get('context_adjustment', {}) if isinstance(model_based, dict) else {},
     }
 
@@ -1372,7 +1679,9 @@ def _top_stat_recommendation(projected_player_performance):
             confidence = min(99.0, max(55.0, 55.0 + mins * 0.8 + best_stat[1] * 0.5))
             candidates.append({
                 "team_side": side,
+                "player_id": p.get("player_id"),
                 "player_name": p.get("player_name"),
+                "photo_url": p.get("photo_url"),
                 "stat": best_stat[0],
                 "projected_value": round(float(best_stat[1]), 2),
                 "projected_minutes": round(float(mins), 2),
@@ -1534,10 +1843,10 @@ def _append_prediction_log_row(row: Dict[str, object]):
 
 
 def _team_probability_interval(home_prob: float, request, resolved_game_id: str):
-    model_choice = (request.model or "baseline").lower()
+    model_choice = (request.model or DEFAULT_TEAM_MODEL or "baseline").lower()
     candidates = [float(home_prob)]
     for alt in ["baseline", "tree", "champion"]:
-        if (request.model or "baseline").lower() == alt:
+        if (request.model or DEFAULT_TEAM_MODEL or "baseline").lower() == alt:
             continue
         try:
             _, alt_model = _resolve_model(alt)
@@ -1785,6 +2094,8 @@ def health():
         'status': 'ok',
         'serve_profile': SERVE_PROFILE,
         'load_player_model': LOAD_PLAYER_MODEL,
+        'default_team_model': DEFAULT_TEAM_MODEL,
+        'tree_probability_temperature': tree_probability_temperature,
         'team_models_loaded': {
             'baseline': baseline_model is not None,
             'tree': tree_model is not None,
@@ -1873,6 +2184,17 @@ def standings(conference: str = 'all'):
         raise HTTPException(status_code=502, detail=f'Standings upstream failed: {exc}') from exc
 
 
+@app.get('/games/live/{event_id}/boxscore')
+def games_live_boxscore(event_id: str):
+    """
+    Live / final box-score rows for one ESPN event (companion to /games/live).
+    """
+    try:
+        return get_live_boxscore(event_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f'Live boxscore unavailable: {exc}') from exc
+
+
 @app.get('/games/live')
 def games_live(date: Optional[str] = None):
     """
@@ -1905,7 +2227,7 @@ def predict(request: PredictionRequest):
 
 
 @app.get('/predict/sample')
-def predict_sample(model: str = 'baseline'):
+def predict_sample(model: Optional[str] = None):
     upcoming = _load_upcoming_games_df().sort_values('GAME_DATE')
     sample_game = upcoming.iloc[0]
     req = TeamPredictionRequest(
@@ -1923,7 +2245,7 @@ def predict_team(request: TeamPredictionRequest):
     if request.home_team_id == request.away_team_id:
         raise HTTPException(status_code=400, detail='home_team_id and away_team_id must be different')
 
-    model_choice, model = _resolve_model(request.model or 'baseline')
+    model_choice, model = _resolve_model(request.model or DEFAULT_TEAM_MODEL)
     upcoming_game = _resolve_upcoming_match(
         home_team_id=request.home_team_id,
         away_team_id=request.away_team_id,
