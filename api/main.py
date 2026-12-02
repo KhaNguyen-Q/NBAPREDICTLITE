@@ -65,6 +65,8 @@ SCHEDULE_SOURCE_STATUS_PATH = os.path.join('data', 'raw', 'schedule_source_statu
 PIPELINE_STATUS_PATH = os.path.join('data', 'raw', 'pipeline_status_latest.json')
 AVAILABILITY_STALE_HOURS = float(os.environ.get("AVAILABILITY_STALE_HOURS", "12"))
 STRICT_STARTUP_CHECKS = os.environ.get("STRICT_STARTUP_CHECKS", "1").strip().lower() in {"1", "true", "yes"}
+REFRESH_SCHEDULE_ON_STARTUP = os.environ.get("REFRESH_SCHEDULE_ON_STARTUP", "1").strip().lower() in {"1", "true", "yes"}
+STARTUP_SCHEDULE_DAYS = max(1, int(os.environ.get("STARTUP_SCHEDULE_DAYS", "14")))
 # Slim HistGBM player artifact (~0.4MB). Default ON when the file exists so
 # projections are never silent equal-split placeholders. Set LOAD_PLAYER_MODEL=0 to force off.
 _LOAD_PLAYER_ENV = os.environ.get("LOAD_PLAYER_MODEL", "").strip().lower()
@@ -2057,9 +2059,25 @@ def _run_startup_checks():
         print(f"Warning: {message}")
 
 
+def _refresh_upcoming_games():
+    from scripts.fetch_schedule import fetch_upcoming_schedule
+    from scripts.build_inference_features import main as build_inference_features_main
+
+    print(f"Startup: fetching upcoming games (days_ahead={STARTUP_SCHEDULE_DAYS})...", flush=True)
+    schedule = fetch_upcoming_schedule(days_ahead=STARTUP_SCHEDULE_DAYS)
+    print(f"Startup: schedule refresh wrote {len(schedule)} upcoming game(s)", flush=True)
+    build_inference_features_main()
+
+
 @app.on_event("startup")
 def startup_event():
     _run_startup_checks()
+    if not REFRESH_SCHEDULE_ON_STARTUP:
+        return
+    try:
+        _refresh_upcoming_games()
+    except Exception as exc:
+        print(f"Warning: startup upcoming-games refresh failed: {exc}", flush=True)
 
 
 @app.get('/')
