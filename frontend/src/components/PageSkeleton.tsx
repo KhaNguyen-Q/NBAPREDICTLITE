@@ -61,7 +61,6 @@ export function PageSkeleton({
 
       <main className="x-main">
         <header className="shell-header" aria-hidden>
-          <Skeleton className="sk-line sk-w-24" />
           <Skeleton className="sk-circle sk-9" />
         </header>
 

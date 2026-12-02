@@ -365,7 +365,9 @@ export default function Home() {
           <input
             id="slate-search"
             className="search-input"
-            type="search"
+            type="text"
+            inputMode="search"
+            role="searchbox"
             placeholder="Search teams or game id"
             value={query}
             onChange={(e) => setQuery(e.target.value)}

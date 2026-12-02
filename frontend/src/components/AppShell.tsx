@@ -52,7 +52,6 @@ export default function AppShell({
 
         <main className="x-main">
           <header className="shell-header">
-            <p className="shell-header-label">Court Line</p>
             <AnimatedThemeToggler className="shell-theme-toggle" />
           </header>
           {children}

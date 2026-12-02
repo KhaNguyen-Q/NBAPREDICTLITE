@@ -144,6 +144,8 @@ a:hover {
   gap: 1rem;
   border-right: 1px solid var(--line);
   overflow-x: hidden;
+  isolation: isolate;
+  z-index: 2;
 }
 
 .x-brand {
@@ -175,7 +177,7 @@ a:hover {
 .shell-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 0.75rem;
   padding: 0.55rem 1rem;
   border-bottom: 1px solid var(--line);
@@ -186,11 +188,7 @@ a:hover {
   backdrop-filter: blur(12px);
 }
 
-.shell-header-label {
-  margin: 0;
-  font-weight: 700;
-  font-size: 0.95rem;
-}
+/* Branding lives only in `.x-brand` (left rail) — no duplicate center title. */
 
 .theme-toggler {
   appearance: none;
@@ -400,6 +398,8 @@ a:hover {
 .x-main {
   border-right: 1px solid var(--line);
   min-width: 0;
+  overflow-x: hidden;
+  isolation: isolate;
 }
 
 .x-rail {
@@ -407,7 +407,10 @@ a:hover {
   top: 0;
   align-self: start;
   height: 100vh;
-  overflow: auto;
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  isolation: isolate;
   padding: 0.75rem 1rem 2rem;
   background: var(--bg);
   display: flex;
@@ -494,10 +497,18 @@ a:hover {
   padding: 0.65rem 1rem;
   background: var(--header-glass);
   backdrop-filter: blur(12px);
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  /* Keep search inside the main column — never paint over the left brand. */
+  left: auto;
+  right: auto;
 }
 
 .search-input {
   width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
   border: none;
   background: var(--bg-soft);
   border-radius: var(--radius-pill);
@@ -507,6 +518,18 @@ a:hover {
   color: var(--ink);
   outline: 1px solid transparent;
   transition: outline-color 120ms ease, background 120ms ease;
+  /* Avoid native search decoration colliding with nearby brand chrome. */
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.search-input::-webkit-search-decoration,
+.search-input::-webkit-search-cancel-button,
+.search-input::-webkit-search-results-button,
+.search-input::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
 }
 
 .search-input:focus {
