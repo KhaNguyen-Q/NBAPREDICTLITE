@@ -21,8 +21,6 @@ import {
   formatPlayerName,
   playerPosition,
   resolveBoxScoreColumns,
-  sumTeamProjection,
-  type BoxScoreColId,
 } from '../lib/boxScore'
 import { humanizeImpact, humanizeKey } from '../lib/labels'
 import { withMinDuration } from '../lib/minDuration'
@@ -38,6 +36,7 @@ import type {
   TeamProjectionBlock,
   TopRecommendation,
 } from '../types'
+import HeadToHeadCompare from '../components/HeadToHeadCompare'
 
 const LIVE_RESTRICT_MSG = 'Predictions are restricted to future scheduled games.'
 
@@ -258,65 +257,6 @@ function BoxScoreTable({
           </table>
         </div>
       )}
-    </div>
-  )
-}
-
-function HeadToHeadTotals({
-  awayLabel,
-  homeLabel,
-  awayPlayers,
-  homePlayers,
-}: {
-  awayLabel: string
-  homeLabel: string
-  awayPlayers: PlayerProjection[]
-  homePlayers: PlayerProjection[]
-}) {
-  const awayTot = useMemo(
-    () => sumTeamProjection(awayPlayers, awayLabel),
-    [awayPlayers, awayLabel],
-  )
-  const homeTot = useMemo(
-    () => sumTeamProjection(homePlayers, homeLabel),
-    [homePlayers, homeLabel],
-  )
-  const columns = resolveBoxScoreColumns([awayTot, homeTot]).filter((c) => c.id !== 'player')
-
-  if (!columns.length) {
-    return <p className="muted">Not enough stats to compare teams.</p>
-  }
-
-  return (
-    <div className="panel wide boxscore-panel h2h-panel">
-      <div className="table-scroll">
-        <table className="boxscore-table h2h-table">
-          <thead>
-            <tr>
-              <th className="player-col">Team</th>
-              {columns.map((col) => (
-                <th key={col.id} className="num">
-                  {col.label}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {[awayTot, homeTot].map((row) => (
-              <tr key={String(row.player_name)}>
-                <td className="player-col">
-                  <span className="player-name">{String(row.player_name)}</span>
-                </td>
-                {columns.map((col) => (
-                  <td key={col.id} className="num">
-                    {boxScoreCell(row, col.id as BoxScoreColId)}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
     </div>
   )
 }
@@ -706,11 +646,26 @@ export default function GameDetail() {
               <BoxScoreTable title={`Home · ${homeName}`} players={liveHomePlayers} />
             )}
             {liveTab === 'h2h' && (
-              <HeadToHeadTotals
-                awayLabel={away.abbr}
-                homeLabel={home.abbr}
+              <HeadToHeadCompare
+                awayAbbr={away.abbr}
+                homeAbbr={home.abbr}
+                awayTeamId={away.teamId}
+                homeTeamId={home.teamId}
+                awayName={awayName}
+                homeName={homeName}
                 awayPlayers={liveAwayPlayers}
                 homePlayers={liveHomePlayers}
+                awayTotals={liveBox?.away?.totals}
+                homeTotals={liveBox?.home?.totals}
+                awayScore={liveGame?.away_score}
+                homeScore={liveGame?.home_score}
+                statusLabel={
+                  liveStatus === 'final'
+                    ? 'Final'
+                    : liveStatus === 'live'
+                      ? liveGame?.status_detail || 'Live'
+                      : 'Live'
+                }
               />
             )}
           </Reveal>
@@ -834,11 +789,16 @@ export default function GameDetail() {
                 />
               )}
               {projTab === 'h2h' && (
-                <HeadToHeadTotals
-                  awayLabel={away.abbr}
-                  homeLabel={home.abbr}
+                <HeadToHeadCompare
+                  awayAbbr={away.abbr}
+                  homeAbbr={home.abbr}
+                  awayTeamId={away.teamId}
+                  homeTeamId={home.teamId}
+                  awayName={game.away_team_name || awayName}
+                  homeName={game.home_team_name || homeName}
                   awayPlayers={awayPlayers}
                   homePlayers={homePlayers}
+                  statusLabel="Projected"
                 />
               )}
             </Reveal>

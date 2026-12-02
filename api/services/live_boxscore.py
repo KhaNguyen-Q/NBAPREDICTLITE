@@ -23,6 +23,8 @@ STAT_NAME_TO_KEY = {
     "3PT": "three",
     "FT": "ft",
     "REB": "rebounds",
+    "OREB": "oreb",
+    "DREB": "dreb",
     "AST": "assists",
     "STL": "steals",
     "BLK": "blocks",

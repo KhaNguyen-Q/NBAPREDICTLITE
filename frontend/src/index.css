@@ -1281,6 +1281,110 @@ select {
   line-height: 1.4;
 }
 
+/* —— Head-to-head team compare (StatMuse-like spine) —— */
+.h2h-compare {
+  padding: 0.85rem 0.9rem 1rem;
+}
+
+.h2h-scorebar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.55rem 0.35rem 0.85rem;
+}
+
+.h2h-side {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.h2h-side.away {
+  justify-content: flex-start;
+}
+
+.h2h-side.home {
+  justify-content: flex-end;
+}
+
+.h2h-score {
+  font-size: 1.55rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: var(--ink);
+}
+
+.h2h-status {
+  margin: 0;
+  text-align: center;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.h2h-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.h2h-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(7.5rem, 11rem) minmax(0, 1fr);
+  align-items: center;
+  gap: 0.75rem 1rem;
+  padding: 0.72rem 0.2rem;
+}
+
+.h2h-val {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.98rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.h2h-val.away {
+  text-align: right;
+}
+
+.h2h-val.home {
+  text-align: left;
+}
+
+.h2h-label {
+  text-align: center;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--ink-soft);
+}
+
+.h2h-divider {
+  height: 1px;
+  margin: 0.35rem 0.15rem;
+  background: var(--line-strong);
+  opacity: 0.7;
+}
+
+@media (max-width: 520px) {
+  .h2h-row {
+    grid-template-columns: minmax(0, 1fr) minmax(5.5rem, 7.5rem) minmax(0, 1fr);
+    gap: 0.45rem 0.55rem;
+    padding: 0.62rem 0;
+  }
+
+  .h2h-score {
+    font-size: 1.25rem;
+  }
+
+  .h2h-label {
+    font-size: 0.8rem;
+  }
+}
+
 .quote {
   margin: 0.2rem 0 0.55rem;
 }
