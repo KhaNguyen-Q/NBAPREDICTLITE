@@ -1,0 +1,21 @@
+{
+  "model_name": "xgb_tree_model",
+  "method": "temperature_scaling",
+  "temperature": 3.52426915905088,
+  "fit_split": "time-based split at 2025-05-08",
+  "fit_rows": 1237,
+  "eval_rows": 1237,
+  "metrics_before": {
+    "accuracy": 0.5578011317704122,
+    "log_loss": 0.7501269070814347,
+    "brier_score": 0.2667504549026489,
+    "roc_auc": 0.5895823203726649
+  },
+  "metrics_after": {
+    "accuracy": 0.5578011317704122,
+    "log_loss": 0.6810512517255211,
+    "brier_score": 0.24401702467536113,
+    "roc_auc": 0.5895823203726649
+  },
+  "trained_at": "2026-11-30T04:35:31.722690+00:00"
+}
