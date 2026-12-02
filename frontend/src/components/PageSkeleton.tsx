@@ -113,21 +113,21 @@ export function ScoreStripSkeleton() {
 
 export function GameListSkeleton() {
   return (
-    <section className="live-panel" aria-hidden aria-busy="true">
+    <section className="live-panel live-panel-skel" aria-hidden aria-busy="true">
       <div className="live-panel-head">
         <Skeleton className="sk-line sk-w-24" />
       </div>
       <ul className="live-list sk-live-list">
-        {Array.from({ length: 5 }).map((_, i) => (
+        {Array.from({ length: 8 }).map((_, i) => (
           <li key={`g-${i}`} className="sk-live-row">
             <div className="sk-live-teams">
               <div className="sk-live-team">
                 <Skeleton className="sk-circle sk-7" />
-                <Skeleton className="sk-line sk-w-36" />
+                <Skeleton className="sk-line" />
               </div>
               <div className="sk-live-team">
                 <Skeleton className="sk-circle sk-7" />
-                <Skeleton className="sk-line sk-w-32" />
+                <Skeleton className="sk-line" />
               </div>
             </div>
             <div className="sk-live-meta">

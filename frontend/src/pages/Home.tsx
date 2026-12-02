@@ -443,7 +443,7 @@ export default function Home() {
               <p className="status">No games match this view.</p>
             )}
 
-            <ul className="live-list" style={{ minHeight: 120 }}>
+            <ul className="live-list">
               {filtered.map((game) => (
                 <GameRow
                   key={game.game_id}
