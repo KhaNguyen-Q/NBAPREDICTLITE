@@ -93,8 +93,8 @@ export function PageSkeleton({
 
 export function ScoreStripSkeleton() {
   return (
-    <section className="score-strip-wrap" aria-hidden aria-busy="true">
-      <div className="score-strip">
+    <section className="score-strip-wrap score-strip-skel" aria-hidden aria-busy="true">
+      <div className="score-strip" style={{ minHeight: 'var(--score-strip-h)' }}>
         {Array.from({ length: 6 }).map((_, i) => (
           <div className="sk-score-card" key={`sc-${i}`}>
             <Skeleton className="sk-score-half" />

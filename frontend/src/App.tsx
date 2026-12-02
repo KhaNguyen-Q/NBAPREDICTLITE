@@ -10,7 +10,10 @@ export default function App() {
   const booting = useBootSplash()
 
   if (booting) {
-    return <PageSkeleton variant="boot" />
+    // Match boot skeleton to the URL so /game/* does not flash a full Home list then shrink.
+    const path = typeof window !== 'undefined' ? window.location.pathname : '/'
+    const bootVariant = path.startsWith('/game/') ? 'detail' : 'home'
+    return <PageSkeleton variant={bootVariant} />
   }
 
   return (

@@ -404,7 +404,7 @@ export default function Home() {
             aria-label="Score strip"
             tabIndex={-1}
           >
-            <div className="score-strip" style={{ minHeight: 112 }}>
+            <div className="score-strip">
               {liveOnly.length > 0
                 ? liveOnly.map((game) => (
                     <LiveScoreCard

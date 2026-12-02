@@ -28,8 +28,11 @@
   --radius: 16px;
   --radius-pill: 999px;
   --nav-w: 320px;
+  --main-w: 600px;
   --rail-w: 360px;
-  --main-max: 600px;
+  --main-max: var(--main-w);
+  --shell-w: calc(var(--nav-w) + var(--main-w) + var(--rail-w));
+  --score-strip-h: 8.75rem;
   --magicui-theme-toggle-vt-duration: 400ms;
   font-family: 'IBM Plex Sans', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif;
   line-height: 1.4;
@@ -124,9 +127,11 @@ a:hover {
 /* —— Three-column shell —— */
 .x-shell {
   display: grid;
-  grid-template-columns: var(--nav-w) minmax(0, 1fr) var(--rail-w);
+  /* Locked tracks — skeleton/load must not rebalance column widths. */
+  grid-template-columns: var(--nav-w) var(--main-w) var(--rail-w);
+  width: min(100%, var(--shell-w));
+  max-width: var(--shell-w);
   min-height: 100vh;
-  max-width: 1280px;
   margin: 0 auto;
   background: var(--bg);
 }
@@ -482,10 +487,10 @@ a:hover {
 
 /* —— Feed / Home —— */
 .feed {
-  width: min(100%, var(--main-max));
-  min-width: min(100%, var(--main-max));
-  max-width: var(--main-max);
-  margin: 0 auto;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
   padding: 0 0 3rem;
   box-sizing: border-box;
 }
@@ -633,12 +638,20 @@ a:hover {
   /* Fixed footprint so Schedule ↔ Today / skeleton → loaded does not reflow. */
   min-height: 28rem;
   max-height: 28rem;
+  /* Match final game-card column width (feed minus side margins) — never full shell. */
   width: calc(100% - 2rem);
   max-width: calc(100% - 2rem);
   min-width: calc(100% - 2rem);
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
+}
+
+.live-panel-skel {
+  /* Same box as loaded `.live-panel` — prevents full-bleed bars then shrink. */
+  width: calc(100% - 2rem);
+  max-width: calc(100% - 2rem);
+  min-width: calc(100% - 2rem);
 }
 
 .live-panel-head {
@@ -787,9 +800,11 @@ a:hover {
   opacity: 0.95;
 }
 
-/* Score strip */
+/* Score strip — fixed height so Schedule/Upcoming does not jump on unlock */
 .score-strip-wrap {
   padding: 0 0 0.5rem;
+  min-height: calc(var(--score-strip-h) + 0.75rem);
+  box-sizing: border-box;
 }
 
 .score-strip {
@@ -797,6 +812,8 @@ a:hover {
   gap: 0.65rem;
   overflow-x: auto;
   padding: 0.25rem 1rem 0.75rem;
+  min-height: var(--score-strip-h);
+  box-sizing: border-box;
   scroll-snap-type: x mandatory;
   -webkit-overflow-scrolling: touch;
 }
@@ -1987,7 +2004,9 @@ select {
 /* —— Responsive —— */
 @media (max-width: 1100px) {
   .x-shell {
-    grid-template-columns: 72px minmax(0, 1fr) minmax(240px, 280px);
+    grid-template-columns: 72px minmax(0, 1fr) 260px;
+    width: 100%;
+    max-width: 100%;
   }
 
   .x-brand-text,
@@ -2590,20 +2609,22 @@ select {
   );
 }
 
-.page-skeleton .sk-score-card {
+.sk-score-card {
   flex: 0 0 168px;
   border-radius: 14px;
   overflow: hidden;
   border: 1px solid var(--line);
   background: var(--bg-soft);
+  min-height: calc(var(--score-strip-h) - 1rem);
 }
 
-.page-skeleton .sk-score-half {
-  height: 2.4rem;
+.sk-score-half {
+  height: 2.6rem;
+  min-height: 2.6rem;
   border-radius: 0;
 }
 
-.page-skeleton .sk-score-foot {
+.sk-score-foot {
   display: flex;
   justify-content: space-between;
   padding: 0.4rem 0.55rem;
