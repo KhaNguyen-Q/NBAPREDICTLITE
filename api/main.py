@@ -22,6 +22,7 @@ except Exception:
     xgb = None
 
 from scripts.team_utils import find_team_profile
+from api.services.live_boxscore import get_live_boxscore
 from api.services.live_scores import get_live_games
 from api.services.player_photos import attach_photo_url, resolve_player_photo
 from api.services.standings import get_standings
@@ -698,6 +699,7 @@ def _player_projection_for_team(team_id: int, team_row: pd.Series, game_date=Non
     projections = [attach_photo_url(p) for p in projections]
     return {
         'players': projections,
+        'totals': _projected_team_totals(projections, team_row),
         'projection_method': (
             'Role-weighted heuristic from player last-10 minutes/pts/reb/ast shares '
             '(scaled to team totals); not an equal roster split.'
@@ -1282,6 +1284,128 @@ def _model_based_player_projection(team_id: int, game_date=None, opponent_team_i
     }
 
 
+def _projected_team_totals(players, team_row: Optional[pd.Series] = None) -> Dict[str, object]:
+    """
+    Team-level totals for H2H compare: sum player PTS/REB/AST and scale
+    recent team shooting/box rates to the projected point total.
+    """
+    active = [
+        p for p in (players or [])
+        if str(p.get('availability', 'Available')).lower() not in {'out', 'inactive'}
+    ]
+    if not active:
+        active = list(players or [])
+
+    def _sum(key: str) -> float:
+        return float(sum(_safe_float(p.get(key, 0.0), default=0.0) for p in active))
+
+    pts = _sum('projected_points')
+    reb = _sum('projected_rebounds')
+    ast = _sum('projected_assists')
+    minutes = _sum('projected_minutes')
+
+    totals: Dict[str, object] = {
+        'projected_points': round(pts, 1),
+        'points': round(pts, 1),
+        'projected_rebounds': round(reb, 1),
+        'rebounds': round(reb, 1),
+        'projected_assists': round(ast, 1),
+        'assists': round(ast, 1),
+        'projected_minutes': round(minutes, 1),
+        'minutes': round(minutes, 1),
+        'source': 'player_sum+scaled_team_rates',
+    }
+
+    row = team_row if team_row is not None else pd.Series(dtype=float)
+    hist_pts = _safe_float(row.get('pts_last10', row.get('PTS', 0.0)), default=0.0)
+    scale = (pts / hist_pts) if hist_pts > 1e-6 else 1.0
+    scale = max(0.5, min(1.6, scale))
+
+    def _scaled(keys, default=0.0):
+        for key in keys:
+            if key in row and pd.notna(row.get(key)):
+                return round(_safe_float(row.get(key), default=default) * scale, 1)
+        return None
+
+    fgm = _scaled(['FGM', 'fgm'])
+    fga = _scaled(['FGA', 'fga'])
+    fg3m = _scaled(['FG3M', 'fg3m'])
+    fg3a = _scaled(['FG3A', 'fg3a'])
+    ftm = _scaled(['FTM', 'ftm'])
+    fta = _scaled(['FTA', 'fta'])
+
+    def _rate(keys, default: float) -> float:
+        raw = _safe_float(row.get(keys[0], row.get(keys[1], default) if len(keys) > 1 else default), default=default)
+        if raw > 1.0:
+            raw = raw / 100.0
+        return float(raw)
+
+    # If box counts missing, synthesize from points + recent percentages.
+    if fgm is None or fga is None:
+        fg_pct = min(0.62, max(0.38, _rate(['fg_pct_last10', 'FG_PCT'], 0.46)))
+        # ~15% FT points, rest from FG; assume 2.15 pts per FGM blend.
+        ft_pts = pts * 0.15
+        fg_pts = max(0.0, pts - ft_pts)
+        fgm = round(fg_pts / 2.15, 1)
+        fga = round(fgm / max(0.35, fg_pct), 1) if fgm else 0.0
+    if fg3m is None or fg3a is None:
+        fg3_pct = min(0.45, max(0.28, _rate(['fg3_pct_last10', 'FG3_PCT'], 0.36)))
+        fg3a = round((fga or 0.0) * 0.39, 1)
+        fg3m = round(fg3a * fg3_pct, 1)
+    if ftm is None or fta is None:
+        ft_pct = min(0.92, max(0.65, _rate(['ft_pct_last10', 'FT_PCT'], 0.78)))
+        ftm = round(pts * 0.15, 1)
+        fta = round(ftm / max(0.5, ft_pct), 1) if ftm else 0.0
+
+    if fgm is not None and fga is not None:
+        totals.update({
+            'fgm': int(round(fgm)),
+            'fga': int(round(fga)),
+            'fg': f"{int(round(fgm))}-{int(round(fga))}",
+            'projected_fgm': int(round(fgm)),
+            'projected_fga': int(round(fga)),
+        })
+    if fg3m is not None and fg3a is not None:
+        totals.update({
+            'fg3m': int(round(fg3m)),
+            'fg3a': int(round(fg3a)),
+            'three': f"{int(round(fg3m))}-{int(round(fg3a))}",
+            'projected_fg3m': int(round(fg3m)),
+            'projected_fg3a': int(round(fg3a)),
+        })
+    if ftm is not None and fta is not None:
+        totals.update({
+            'ftm': int(round(ftm)),
+            'fta': int(round(fta)),
+            'ft': f"{int(round(ftm))}-{int(round(fta))}",
+            'projected_ftm': int(round(ftm)),
+            'projected_fta': int(round(fta)),
+        })
+
+    for out_key, keys in (
+        ('oreb', ['OREB', 'oreb']),
+        ('dreb', ['DREB', 'dreb']),
+        ('projected_steals', ['STL', 'stl']),
+        ('steals', ['STL', 'stl']),
+        ('projected_blocks', ['BLK', 'blk']),
+        ('blocks', ['BLK', 'blk']),
+        ('projected_turnovers', ['TOV', 'tov', 'TO']),
+        ('turnovers', ['TOV', 'tov', 'TO']),
+        ('projected_fouls', ['PF', 'pf']),
+        ('fouls', ['PF', 'pf']),
+    ):
+        val = _scaled(keys)
+        if val is not None:
+            totals[out_key] = int(round(val))
+
+    if 'oreb' in totals and 'dreb' not in totals and reb:
+        totals['dreb'] = max(0, int(round(reb - float(totals['oreb']))))
+    if 'dreb' in totals and 'oreb' not in totals and reb:
+        totals['oreb'] = max(0, int(round(reb - float(totals['dreb']))))
+
+    return totals
+
+
 def _merged_player_projection_for_team(
     team_id: int,
     team_row: pd.Series,
@@ -1296,6 +1420,7 @@ def _merged_player_projection_for_team(
         fallback_players = _apply_opponent_context(fallback.get('players', []), opp_factors)
         fallback_players = _normalize_team_minutes_budget(fallback_players)
         fallback['players'] = sorted(fallback_players, key=lambda x: float(x.get('projected_points', 0.0)), reverse=True)
+        fallback['totals'] = _projected_team_totals(fallback['players'], team_row)
         fallback['context_adjustment'] = {
             'absence_redistribution': False,
             'opponent_factors': opp_factors,
@@ -1359,6 +1484,7 @@ def _merged_player_projection_for_team(
         status = 'player_model'
     return {
         'players': merged_players,
+        'totals': _projected_team_totals(merged_players, team_row),
         'projection_method': (
             f'Hybrid output: {model_method} where coverage exists, '
             'role-weighted last-10 form heuristic for uncovered players.'
@@ -1553,7 +1679,9 @@ def _top_stat_recommendation(projected_player_performance):
             confidence = min(99.0, max(55.0, 55.0 + mins * 0.8 + best_stat[1] * 0.5))
             candidates.append({
                 "team_side": side,
+                "player_id": p.get("player_id"),
                 "player_name": p.get("player_name"),
+                "photo_url": p.get("photo_url"),
                 "stat": best_stat[0],
                 "projected_value": round(float(best_stat[1]), 2),
                 "projected_minutes": round(float(mins), 2),
@@ -2054,6 +2182,17 @@ def standings(conference: str = 'all'):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f'Standings upstream failed: {exc}') from exc
+
+
+@app.get('/games/live/{event_id}/boxscore')
+def games_live_boxscore(event_id: str):
+    """
+    Live / final box-score rows for one ESPN event (companion to /games/live).
+    """
+    try:
+        return get_live_boxscore(event_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f'Live boxscore unavailable: {exc}') from exc
 
 
 @app.get('/games/live')

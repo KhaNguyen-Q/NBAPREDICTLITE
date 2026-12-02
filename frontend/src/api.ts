@@ -1,4 +1,5 @@
 import type {
+  LiveBoxscoreResponse,
   LiveGamesResponse,
   ModelChoice,
   PlayerPhotoResponse,
@@ -56,6 +57,12 @@ export function fetchStandings(conference: 'east' | 'west' | 'all' = 'all'): Pro
 export function fetchLiveGames(date?: string): Promise<LiveGamesResponse> {
   const q = date ? `?date=${encodeURIComponent(date)}` : ''
   return requestJson<LiveGamesResponse>(`/games/live${q}`)
+}
+
+export function fetchLiveBoxscore(eventId: string): Promise<LiveBoxscoreResponse> {
+  return requestJson<LiveBoxscoreResponse>(
+    `/games/live/${encodeURIComponent(eventId)}/boxscore`,
+  )
 }
 
 export function fetchPlayerPhoto(playerId: number): Promise<PlayerPhotoResponse> {
