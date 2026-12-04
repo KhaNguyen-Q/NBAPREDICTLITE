@@ -1,22 +1,26 @@
 import json
 import os
+import sys
 from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
 from sklearn.metrics import accuracy_score, brier_score_loss, log_loss
 
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
 
-PREDICTION_LOG_PATH = "reports/prediction_log.csv"
+from api.services.prediction_store import load_prediction_log_df
+
+
 PROCESSED_PATH = "data/processed/games_with_features.csv"
 REPORT_JSON_PATH = "reports/prediction_quality_report.json"
 REPORT_CSV_PATH = "reports/prediction_quality_summary.csv"
 
 
 def _load_predictions():
-    if not os.path.exists(PREDICTION_LOG_PATH):
-        return pd.DataFrame()
-    df = pd.read_csv(PREDICTION_LOG_PATH)
+    df = load_prediction_log_df()
     if df.empty:
         return df
     for col in ["home_team_id", "away_team_id"]:

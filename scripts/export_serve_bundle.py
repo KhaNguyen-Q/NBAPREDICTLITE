@@ -10,34 +10,19 @@ import argparse
 import json
 import os
 import shutil
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.artifact_manifest import CONFIG_FILES, DATA_FILES, MODEL_FILES  # noqa: E402
 
 # Paths relative to repo root. Keep this list intentionally small.
-SERVE_FILES = [
-    "models/logistic_baseline.pkl",
-    "models/xgb_tree_model.pkl",
-    "models/champion_team_model.pkl",
-    "models/champion_team_model_meta.json",
-    # Slim HistGBM two-stage player model (~0.4MB); enable with LOAD_PLAYER_MODEL=1.
-    "models/player_projection_model.pkl",
-    "data/raw/upcoming_games.csv",
-    "data/raw/injuries_latest.csv",
-    "data/raw/injuries_raw.csv",
-    "data/raw/players_raw.csv",
-    "data/raw/player_game_logs_raw.csv",
-    "data/raw/schedule_source_status.json",
-    "data/raw/pipeline_status_latest.json",
-    "data/processed/upcoming_inference_features.csv",
-    "data/processed/games_with_features.csv",
-    "reports/monitoring_report.json",
-    "reports/prediction_quality_report.json",
-    "config/nba_teams.json",
-    "config/team_locations.json",
-]
+SERVE_FILES = MODEL_FILES + DATA_FILES + CONFIG_FILES
 
 OPTIONAL_FILES = [
     "reports/calibration_baseline.csv",

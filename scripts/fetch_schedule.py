@@ -18,6 +18,7 @@ RAW_PATH = "data/raw/upcoming_games.csv"
 ODDS_PATH = "data/raw/odds_raw.csv"
 STATUS_PATH = "data/raw/schedule_source_status.json"
 SCOREBOARD_TIMEOUT_SECONDS = int(os.environ.get("SCOREBOARD_TIMEOUT_SECONDS", "12"))
+NBA_API_PROXY = os.environ.get("NBA_API_PROXY", "").strip()
 ESPN_SCOREBOARD_URL = os.environ.get(
     "ESPN_SCOREBOARD_URL",
     "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
@@ -162,6 +163,7 @@ def fetch_upcoming_schedule(days_ahead=7, save_path=RAW_PATH, status_path=STATUS
                 day_offset=0,
                 league_id='00',
                 timeout=SCOREBOARD_TIMEOUT_SECONDS,
+                **({"proxy": NBA_API_PROXY} if NBA_API_PROXY else {}),
             )
             frames = endpoint.get_data_frames()
             nba_api_success_days += 1

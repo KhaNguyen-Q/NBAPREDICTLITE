@@ -10,10 +10,10 @@ cp .env.example .env
 npm install
 ```
 
-`VITE_API_URL` should point at the FastAPI base (no trailing slash):
+`VITE_API_URL` points at the FastAPI base (no trailing slash). For local dev keep the default, which goes through the Vite proxy:
 
 ```text
-VITE_API_URL=http://127.0.0.1:8000
+VITE_API_URL=/api
 ```
 
 ## Run locally
@@ -61,4 +61,8 @@ npm run build
 npm run preview
 ```
 
-For Vercel, set `VITE_API_URL` to the public Render (or other) API URL at build time.
+## Deploy (Vercel)
+
+- Create a Vercel project with root directory `frontend`. `vercel.json` sets the Vite build (`npm run build` → `dist`) and rewrites all non-file paths to `/index.html` so deep links like `/game/:gameId` survive a refresh.
+- Set `VITE_API_URL=https://<service>.onrender.com` in the Vercel env vars (absolute, no trailing slash). It is baked in at build time, so redeploy after changing it.
+- Add the Vercel domain to the API's `CORS_ORIGINS` on Render.

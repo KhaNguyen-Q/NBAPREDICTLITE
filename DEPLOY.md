@@ -1,204 +1,337 @@
-# Three-Surface Deploy Guide (API + React + Streamlit Ops)
+# Deploy Guide (R2 + Render + Vercel)
 
-This project splits work the way production stat sites do:
+Production is split into three parts that only talk to each other through a Cloudflare R2 bucket and HTTPS:
 
-| Layer | Where it runs | What it does |
-|-------|---------------|--------------|
-| **Batch / heavy lift** | Local machine, CI, or `scheduler` container | Ingest logs, build features, train/promote team models, export a slim serve bundle |
-| **Fast serve refresh** | `PIPELINE_PROFILE=fast` job (hourly / pre-slate) | Schedule + injuries + inference features only — no full historical scrape/retrain |
-| **Fast layer (API)** | Render / Railway / Fly / any container host | Load small team/player pickles + precomputed CSVs; answer `/predict/team` in ms |
-| **Public UI** | Vercel (or any static host) | React app in `frontend/`; calls `VITE_API_URL` |
-| **Ops UI** | Streamlit Community Cloud | Monitoring, pipeline, smoke, calibration; calls `API_URL` |
+| Part | Where it runs | What it does |
+|------|---------------|--------------|
+| **Batch jobs** | GitHub Actions | `data-refresh.yml` every 3h (fast pipeline, publishes the **data** channel); `model-retrain.yml` weekly (full pipeline + retrain, publishes **models** and data only if the promotion gate passes) |
+| **Artifact store** | Cloudflare R2 | Single source of truth. Versioned releases per channel; `latest.json` points at the current one |
+| **API** | Render (Docker, `Dockerfile.serve`) | Read-only FastAPI. Pulls the latest releases at startup and every `ARTIFACT_SYNC_MINUTES`, hot-reloads models on change. Never scrapes NBA.com or trains |
+| **Public UI** | Vercel | Static Vite/React build in `frontend/`, calls the API at `VITE_API_URL` |
+| **Ops UI** (optional) | Streamlit Community Cloud | `streamlit_app.py`, calls `API_URL` |
+
+```mermaid
+flowchart LR
+    subgraph actions [GitHub Actions]
+        dataJob["data-refresh.yml<br/>cron 0 */3 * * *<br/>fast pipeline"]
+        modelJob["model-retrain.yml<br/>cron 0 8 * * 1<br/>full pipeline + promotion gate"]
+    end
+    subgraph r2 [Cloudflare R2 bucket]
+        dataRel["data/latest.json<br/>data/releases/VERSION/"]
+        modelRel["models/latest.json<br/>models/releases/VERSION/"]
+    end
+    subgraph render [Render web service]
+        api["FastAPI read-only"]
+        syncTask["artifact sync<br/>every ARTIFACT_SYNC_MINUTES"]
+    end
+    vercel["Vercel: React static build"]
+
+    r2 -->|"pull --channel all"| dataJob
+    r2 -->|"pull --channel all"| modelJob
+    dataJob -->|"publish --channel data"| dataRel
+    modelJob -->|"publish --channel models + data"| modelRel
+    syncTask -->|"poll latest.json, download on change"| r2
+    syncTask -->|"atomic swap + model reload"| api
+    vercel -->|"HTTPS VITE_API_URL"| api
+```
+
+## How the artifact store works
+
+`scripts/r2_sync.py` publishes and pulls two independent channels. The file lists live in `scripts/artifact_manifest.py`:
+
+- **data** (`DATA_FILES`): raw build inputs (`games_raw.csv`, `odds_raw.csv`, players, player logs, injuries), `upcoming_games.csv`, `schedule_source_status.json`, `pipeline_status_latest.json`, `games_with_features.csv`, `upcoming_inference_features.csv`, and the monitoring and prediction-quality reports.
+- **models** (`MODEL_FILES`): `logistic_baseline.pkl`, `xgb_tree_model.pkl`, `champion_team_model.pkl`, `champion_team_model_meta.json`, `player_projection_model.pkl`, and `tree_probability_calibration.json`.
+
+`config/*.json` is baked into the image and is not published.
+
+Bucket layout:
 
 ```text
-[Nightly full pipeline] ---> models/*.pkl (team + slim player) + data/processed/*
-         |                          |
-         v                          v
-[scripts/export_serve_bundle.py] --> serve_bundle/  (~tens of MB)
-         |
-         v
-[API host: Dockerfile.serve, SERVE_PROFILE=web, CORS_ORIGINS=...]
-         ^
-         |  HTTPS
-   +-----+------+
-   |            |
-[Vercel React]  [Streamlit Cloud ops]
- frontend/       streamlit_app.py
- VITE_API_URL    API_URL
+<bucket>/
+  data/latest.json                       manifest of the current data release (written last)
+  data/releases/<YYYYMMDDTHHMMSSZ>/...   files + manifest.json
+  models/latest.json
+  models/releases/m-<YYYYMMDDTHHMMSSZ>/...
 ```
 
-## Why this is hostable
+- `publish` uploads every file under a new release prefix, writes the release `manifest.json` (with sha256 and size for each file), then writes `latest.json`. Readers only follow `latest.json`, so they never see a half-uploaded release.
+- `publish` refuses to run if the required files are missing. For data that means `upcoming_games.csv` and `upcoming_inference_features.csv`; for models it means at least one team pickle. With `--require-future-games`, it also refuses (exit code 2) unless `upcoming_games.csv` has a `GAME_DATE` of today (UTC) or later.
+- `publish` keeps the newest 5 releases by default (`--keep N`; `--keep 0` disables pruning) and never deletes the release that `latest.json` points at.
+- `pull` downloads into a temp dir, verifies every sha256, then moves files into place with `os.replace`. Files whose local hash already matches are skipped.
+- A data refresh never touches model files, and the reverse is also true.
 
-- Team models (`logistic_baseline.pkl`, `xgb_tree_model.pkl`, champion) are tiny.
-- Player projection uses **HistGradientBoosting** (two-stage minutes × rates), ~**0.4 MB** (was ~801 MB RandomForest).
-- AutoML challenger no longer trains unconstrained RF; winner is typically logreg/XGB/HistGBM at **&lt;1 MB** (was ~94 MB RF).
-- Streamlit Cloud never installs torch / nba-api; API serve image uses `requirements-serve.txt`.
-- The public React UI is a static Vite build — no model load in the browser.
+## One-time setup (in order)
 
-> **Note:** Cursor Cloud Agents were blocked for this repo because the GitHub App is not installed on the remote. Local development on `cursor/shrink-model-artifacts` is the supported path until the App is installed.
+### 1. Create the R2 bucket
 
-## 1. Batch jobs (heavy lift)
+In the Cloudflare dashboard, go to **R2 Object Storage**, then **Create bucket** (for example `nba-artifacts`). `r2_sync.py` does **not** create buckets. Note your **Account ID**, which appears in the R2 overview and in the S3 endpoint `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`.
 
-Full refresh + optional team retrain (skip heavy player/automl by default in compose):
+### 2. Create two R2 API tokens
 
-```bash
-# Full ingest + features (local / CI)
-PIPELINE_PROFILE=full PIPELINE_SKIP_HEAVY_TRAIN=1 python scripts/update_pipeline.py
+Go to **R2**, then **Manage R2 API Tokens**, then **Create API token**, and scope both tokens to this bucket:
 
-# Export slim artifacts for the API host
-python scripts/export_serve_bundle.py --output serve_bundle
+| Token | Permission | Used by |
+|-------|-----------|---------|
+| CI token | **Object Read & Write** | GitHub Actions (publish, prune, rollback) and your local seed/rollback commands |
+| Render token | **Object Read only** | Render API (pull only) |
+
+Each token gives you an Access Key ID and a Secret Access Key. The secret is shown only once.
+
+### 3. Add GitHub repository secrets
+
+Go to **Settings**, then **Secrets and variables**, then **Actions**, and add these four secrets with the read-write token:
+
+- `R2_ACCOUNT_ID`
+- `R2_ACCESS_KEY_ID`
+- `R2_SECRET_ACCESS_KEY`
+- `R2_BUCKET`
+
+Both workflows fail fast with a "Missing R2 secrets" error if any of them is empty.
+
+Optional secrets: `DATABASE_URL` (step 9) and `NBA_API_PROXY` (a residential proxy for stats.nba.com; see Known limitations).
+
+### 4. Refresh the local schedule
+
+`publish --require-future-games` refuses stale data, and the API's upcoming slate comes from `upcoming_games.csv`, so make sure it contains games dated today or later before you seed:
+
+```powershell
+$env:PIPELINE_MODE = "once"; $env:PIPELINE_PROFILE = "fast"
+py -3 scripts/update_pipeline.py
 ```
 
-Fast pre-slate refresh (no historical scrape, no train):
+This refreshes the schedule, availability, inference features, and reports. It does not retrain anything.
 
-```bash
-PIPELINE_MODE=once PIPELINE_PROFILE=fast python scripts/update_pipeline.py
-# or via compose:
-docker compose --profile refresh run --rm serve_refresh
+### 5. Seed R2 from your local files
+
+Set the read-write credentials **for the current PowerShell session only**. `r2_sync.py` also reads a repo-root `.env` (ignored by git), but a session-only variable keeps the read-write secret off disk.
+
+```powershell
+$env:R2_ACCOUNT_ID = "<account id>"
+$env:R2_ACCESS_KEY_ID = "<read-write access key id>"
+$env:R2_SECRET_ACCESS_KEY = "<read-write secret>"
+$env:R2_BUCKET = "nba-artifacts"
+
+py -3 scripts/r2_sync.py publish --channel models
+py -3 scripts/r2_sync.py publish --channel data --require-future-games
+py -3 scripts/r2_sync.py status
 ```
 
-## 2. API host — Render (fast layer)
+`status` prints `latest.json` for both channels. Check that both show a `version` and the expected file count. Seed **before** deploying Render: with `STRICT_STARTUP_CHECKS=1`, an empty bucket means no models and no inference CSVs, so the service fails its startup checks.
 
-Build the slim image:
+When you're done, close the shell or clear the variables (`Remove-Item Env:R2_*`). Otherwise a local `uvicorn` started from the same shell will sync from R2 instead of scraping (see Local development below).
 
-```bash
-docker build -f Dockerfile.serve -t nba-api-serve .
-```
+### 6. Deploy the API on Render (Blueprint)
 
-Runtime env (required / recommended):
+1. In Render, go to **New**, then **Blueprint**, and select this repo. Render reads `render.yaml` and creates the `nba-predictor-api` web service (Docker, `Dockerfile.serve`, free plan, `healthCheckPath: /health`).
+2. Fill in the `sync: false` variables when prompted:
+   - `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`: use the **read-only** token.
+   - `CORS_ORIGINS`: leave it as a placeholder for now and set it in step 8.
+3. After the first deploy, open `https://<service>.onrender.com/health` and check that `data_version` and `model_version` are set (see Verify below).
+
+The container listens on `$PORT` (set by Render; defaults to 8000 elsewhere).
+
+### 7. Deploy the frontend on Vercel
+
+1. Create a new Vercel project from this repo and set **Root Directory** to `frontend`. `frontend/vercel.json` already sets `npm install`, `npm run build`, the `dist` output, and an SPA rewrite so deep links like `/game/:gameId` survive a refresh.
+2. Add the environment variable `VITE_API_URL=https://<service>.onrender.com` (absolute URL, no trailing slash, no `/api` suffix).
+3. Deploy. `VITE_API_URL` is inlined at build time, so **redeploy after changing it**.
+
+### 8. Allow the Vercel origin on Render
+
+Set `CORS_ORIGINS` on the Render service to your Vercel URL(s), comma-separated, for example:
 
 ```text
-SERVE_PROFILE=web
-LOAD_PLAYER_MODEL=1
-STRICT_STARTUP_CHECKS=1
-CORS_ORIGINS=https://YOUR-VERCEL-APP.vercel.app,http://localhost:5173,http://127.0.0.1:5173
+https://<app>.vercel.app,https://<custom-domain>
 ```
 
-`CORS_ORIGINS` is a comma-separated allowlist consumed by `CORSMiddleware` in `api/main.py`. If unset, local Vite origins `http://localhost:5173` and `http://127.0.0.1:5173` are allowed by default. Add your Vercel production (and preview) origins in production.
+Saving env vars triggers a redeploy on Render. When `CORS_ORIGINS` is unset, only `http://localhost:5173` and `http://127.0.0.1:5173` are allowed.
 
-Sync `serve_bundle/` contents onto the host so these paths exist under the app root:
+### 9. Store the prediction log in Postgres (Neon)
 
-- `models/logistic_baseline.pkl`, `models/xgb_tree_model.pkl`, `models/champion_team_model.pkl`
-- `models/player_projection_model.pkl` (~0.4 MB HistGBM; optional via `LOAD_PLAYER_MODEL`)
-- `data/raw/upcoming_games.csv`
-- `data/processed/upcoming_inference_features.csv`
-- plus injuries / players / reports listed in `scripts/export_serve_bundle.py`
+1. Create a free project at [neon.tech](https://neon.tech) and copy its connection string (`postgresql://...?sslmode=require`).
+2. Set `DATABASE_URL` to that string on the Render service and as a GitHub repository secret. The API creates the `prediction_log` table on startup, and both workflows grade predictions from it.
+3. Import the existing CSV once (safe to re-run; existing rows are skipped, `--truncate` re-imports):
 
-Expose HTTPS (Render/Railway/Fly). Example health check: `GET /health`.
+   ```powershell
+   $env:DATABASE_URL = "<connection string>"
+   py -3 scripts/migrate_prediction_log.py
+   ```
 
-Do **not** commit oversized artifacts such as legacy `models/automl_challenger.pkl` or a bloated `models/player_projection_model.pkl` into git — rebuild via training scripts / `export_serve_bundle.py`.
+Without `DATABASE_URL`, the API keeps appending to `reports/prediction_log.csv`.
 
-## 3. Public UI — Vercel (React)
+Locally, `neon init --no-config` writes `DATABASE_URL` to `.env.local` (git-ignored). The prediction store reads only that key from `.env.local` or `.env` when it isn't set in the environment, so a local API run logs to Neon too. Delete or rename `.env.local` to go back to the CSV.
 
-1. Root directory: `frontend`
-2. Build command: `npm run build`
-3. Output directory: `dist`
-4. Environment variable (build-time):
+### 10. Keep the free instance awake
 
-```text
-VITE_API_URL=https://YOUR-API-HOST.example.com
+Create a monitor on [cron-job.org](https://cron-job.org) or [UptimeRobot](https://uptimerobot.com) that requests `https://<service>.onrender.com/health` every 10 minutes. Render's free tier sleeps after about 15 idle minutes, so this prevents cold starts. One service running all month (about 744 hours) fits in Render's 750 free hours per workspace; a second always-on free service would not. Don't use a GitHub Actions cron for this, because scheduled runs are often delayed.
+
+After this, GitHub Actions keeps R2 fresh, and Render picks up new releases within `ARTIFACT_SYNC_MINUTES` without a redeploy.
+
+## Environment variables
+
+### API (Render / `Dockerfile.serve`)
+
+| Variable | Default in image / Blueprint | Purpose |
+|----------|------------------------------|---------|
+| `R2_ACCOUNT_ID` | required (secret) | Builds the endpoint `https://<id>.r2.cloudflarestorage.com` |
+| `R2_ACCESS_KEY_ID` | required (secret) | Read-only token key |
+| `R2_SECRET_ACCESS_KEY` | required (secret) | Read-only token secret |
+| `R2_BUCKET` | required (secret) | Bucket name. Artifact sync is enabled only when the bucket, both keys, and an endpoint are all set |
+| `R2_ENDPOINT_URL` | unset | Optional override for the endpoint derived from `R2_ACCOUNT_ID` |
+| `ARTIFACT_SYNC_MINUTES` | `15` | How often the background task checks `latest.json` (minimum 1 minute) |
+| `ARTIFACT_SYNC_SECONDS` | unset | Takes precedence over minutes; mainly for testing |
+| `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated allowlist. Set it to the Vercel URL(s) |
+| `SERVE_PROFILE` | `web` | `web` = slim serving profile; `full` is the code default |
+| `STRICT_STARTUP_CHECKS` | `1` | Fail startup when required artifacts or models are missing |
+| `LOAD_PLAYER_MODEL` | `1` | Load `player_projection_model.pkl`. With `0`, projections use a role-weighted last-10 form heuristic |
+| `REFRESH_SCHEDULE_ON_STARTUP` | `0` in the image (`1` in code) | Local-only schedule scrape. Ignored when R2 is configured |
+| `STARTUP_SCHEDULE_DAYS` | `14` | Days ahead for that local scrape |
+| `DEFAULT_TEAM_MODEL` | champion if present | Override the default team model (`champion`, `tree`, `baseline`) |
+| `AVAILABILITY_STALE_HOURS` | `12` | Injury-report staleness threshold |
+| `STANDINGS_PROVIDER`, `STANDINGS_TTL_SECONDS` | `espn`, `600` | `GET /standings` upstream and cache |
+| `LIVE_SCORES_PROVIDER`, `LIVE_SCORES_TTL_SECONDS` | `espn`, `120` | `GET /games/live` upstream and cache |
+| `LIVE_BOX_TTL_SECONDS`, `ESPN_TIMEOUT_SECONDS` | `45`, `10` | Live box-score cache and ESPN request timeout |
+| `DATABASE_URL` | unset (secret) | Postgres for the prediction log. Unset means `reports/prediction_log.csv` |
+| `PREDICTION_LOG_DB_CACHE_SECONDS` | `60` | How long the API caches the log it reads back for confidence calibration |
+| `PORT` | set by Render | Listen port (falls back to 8000) |
+
+### CI (GitHub Actions)
+
+| Variable | Where | Purpose |
+|----------|-------|---------|
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | Repo secrets (read-write token) | Pull and publish in both workflows |
+| `PIPELINE_MODE=once`, `PIPELINE_PROFILE=fast` | Set in `data-refresh.yml` | Fast pipeline: schedule, availability, inference features, reports |
+| `PIPELINE_PROFILE=full`, `PIPELINE_FORCE_RETRAIN=1` | Set in `model-retrain.yml` | Full ingest, feature build, retrain, promotion |
+| `PIPELINE_SKIP_HEAVY_TRAIN` | `skip_heavy_train` dispatch input | `1` skips the player model and automl challenger |
+| `REQUIRE_FRESH_GAMES` | `require_fresh_games` dispatch input (always on for cron) | Block publishing unless games came from `nba_api` or `espn_fallback` this run and the latest `GAME_DATE` is within 3 days |
+| `DATABASE_URL` | Repo secret (optional) | Quality reports grade the Postgres prediction log; empty falls back to the CSV |
+| `NBA_API_PROXY` | Repo secret (optional) | Residential proxy URL for stats.nba.com. Without it, blocked runs use the ESPN fallback |
+| `ESPN_INGEST_MAX_DAYS` | default `200` | Maximum days the ESPN fallback scans back from today |
+| `PROMOTION_MIN_IMPROVEMENT` | default `0.005` | How much the new champion's score must beat the incumbent's (lower is better) |
+
+### Frontend (Vercel)
+
+| Variable | Value | Notes |
+|----------|-------|-------|
+| `VITE_API_URL` | `https://<service>.onrender.com` | Build-time; redeploy after changing it. Locally `/api` (see `frontend/.env.example`) |
+
+## Scheduled jobs
+
+Both workflows share the `r2-artifacts` concurrency group, so they never publish at the same time. Both can also be run manually from the Actions tab.
+
+- **`data-refresh.yml`** (`0 */3 * * *`): `pull --channel all`, then the fast pipeline, then `publish --channel data --require-future-games`. If the scrape produced no game dated today or later, the publish is skipped with a notice and R2 is left unchanged.
+- **`model-retrain.yml`** (`0 8 * * 1`, Monday 08:00 UTC): `pull --channel all`, a snapshot of the incumbent champion meta, the full pipeline with forced retrain, then the promotion gate. The gate requires that:
+  - retrain was triggered,
+  - `build_features`, `train_baseline`, `train_tree_model`, and `promote_champion_model` succeeded,
+  - games came from `nba_api` or the ESPN fallback (not the cache) and the latest game is within 3 days (when `REQUIRE_FRESH_GAMES=1`; dispatch with `require_fresh_games=false` in the offseason),
+  - the champion was promoted and trained in this run,
+  - its score beats the incumbent's by `PROMOTION_MIN_IMPROVEMENT`.
+
+  Only then does it run `publish --channel models --metadata ...` followed by `publish --channel data --require-future-games`. The gate result is written to the job summary, and logs are uploaded as the `retrain-logs` artifact.
+
+## Verify
+
+```powershell
+curl https://<service>.onrender.com/health
+py -3 scripts/r2_sync.py status   # with R2 env vars set
 ```
 
-See `frontend/README.md` and `frontend/.env.example`.
+In `/health`, check:
 
-Routes:
+- `artifact_sync_enabled: true`
+- `data_version` and `model_version` match `version` in `data/latest.json` and `models/latest.json` (from `status`)
+- `last_sync_utc` is recent (within `ARTIFACT_SYNC_MINUTES`)
+- `last_sync_error` is `null`
+- `team_models_loaded` and `player_projection_model_loaded` are true
+- `pipeline_last_status` comes from the synced `pipeline_status_latest.json`
+- `prediction_log_backend` is `postgres` and `prediction_log_ready` is true (once `DATABASE_URL` is set)
 
-- `/` — slate from `GET /upcoming-games` + live strip from `GET /games/live` (poll every 2 min)
-- `/game/:gameId` — detail from `POST /predict/team`
-- Standings rail — `GET /standings?conference=east|west|all`
-- Player faces — NBA CDN via `photo_url` / `GET /players/{id}/photo` (PERSON_ID; never Google)
+If a sync fails, the API logs a warning, sets `last_sync_error`, and keeps serving the files it already has.
 
-### Live data upstream (ESPN public, no key)
+## Rollback
 
-| Endpoint | Upstream | Cache TTL (env override) |
-|----------|----------|---------------------------|
-| `GET /standings` | `https://site.api.espn.com/apis/v2/sports/basketball/nba/standings` | ~10 min (`STANDINGS_TTL_SECONDS`) |
-| `GET /games/live` | `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard` | ~2 min (`LIVE_SCORES_TTL_SECONDS`) |
-| `GET /players/{id}/photo` | `https://cdn.nba.com/headshots/nba/latest/260x190/{PERSON_ID}.png` | resolved URL only |
+Rolling back rewrites `{channel}/latest.json` to point at an older stored release. Nothing is re-uploaded. Run it locally with the read-write credentials:
 
-Optional env: `STANDINGS_PROVIDER=espn`, `LIVE_SCORES_PROVIDER=espn`, `NBA_HEADSHOT_URL_TEMPLATE`. Frontend animates score digits on change (tick/roll) after each poll.
-
-Monitoring, pipeline status, smoke tests, and calibration are **not** in React — use Streamlit ops.
-
-## 4. Streamlit Community Cloud (ops / monitoring)
-
-1. Push this repo to GitHub.
-2. Create an app on [share.streamlit.io](https://share.streamlit.io):
-   - **Main file:** `streamlit_app.py`
-   - **Python requirements:** `requirements-streamlit.txt`
-3. In app secrets / environment:
-
-```toml
-# .streamlit/secrets.toml  (Cloud secrets UI)
-API_URL = "https://YOUR-API-HOST.example.com"
+```powershell
+py -3 scripts/r2_sync.py releases --channel models          # oldest first
+py -3 scripts/r2_sync.py rollback --channel models --version m-20261130T080000Z
+py -3 scripts/r2_sync.py status
 ```
 
-Or set env `API_URL` to the same value. The sidebar also lets you override the URL.
+The same commands work with `--channel data`. Render picks up the change on its next sync, which reloads models if the model version changed. To force it immediately, restart the service.
 
-Streamlit is the **ops** surface (monitoring, pipeline, smoke, calibration). The public product UI is the React app.
+Only the newest 5 releases (plus the current one) are kept. The next scheduled publish creates a new release and moves `latest.json` forward again, so after rolling back data, disable `data-refresh.yml` in the Actions tab if you need the rollback to stick.
 
-## 5. Local smoke
+## Local development (unchanged)
 
-```bash
-# Terminal 1 — API
-uvicorn api.main:app --reload --host 127.0.0.1 --port 8000
+With no `R2_*` variables in the shell environment, the API behaves as before: it runs startup checks, then (with `REFRESH_SCHEDULE_ON_STARTUP=1`, the code default) scrapes the upcoming schedule and rebuilds inference features. The API does not read `.env`; only `r2_sync.py` does.
 
-# Terminal 2 — public UI
+```powershell
+# Terminal 1: API (from the repo root)
+py -3 -m uvicorn api.main:app --reload --host 127.0.0.1 --port 8000
+
+# Terminal 2: UI
 cd frontend
-cp .env.example .env   # if needed
+copy .env.example .env   # VITE_API_URL=/api
 npm install
-npm run dev
-
-# Terminal 3 — ops UI (optional)
-streamlit run streamlit_app.py
+npm run dev              # http://127.0.0.1:5173 (strictPort)
 ```
 
-Checks:
+The Vite dev server binds `127.0.0.1:5173` and proxies `/api` to `http://127.0.0.1:8000` (`frontend/vite.config.ts`), so no CORS setup is needed locally.
 
-1. `GET http://127.0.0.1:8000/health`
-2. `GET /standings?conference=east` and `GET /games/live` return JSON
-3. Open http://localhost:5173 — slate + standings (no “sample standings” banner) + scores when available
-4. Open a game — win probs, confidence drivers, player tables with NBA headshots, advisory brief, explainability
-5. Streamlit sidebar still shows monitoring / pipeline / smoke
+Docker Compose (`docker compose up --build api streamlit`) mounts the repo into the containers and runs the same local mode.
 
-Compose parity:
+To test the R2 path locally, set the `R2_*` vars in the shell (the read-only token is enough) and start uvicorn. It will pull both channels into the repo tree and overwrite your local data and model files with the R2 versions.
 
-```bash
-docker compose up --build api streamlit
-# optional batch:
-docker compose up -d scheduler
-```
+## Known limitations
 
-API auto-loads the slim HistGBM player artifact when `models/player_projection_model.pkl` exists (override with `LOAD_PLAYER_MODEL=0/1`). If the model is off, projections use a **role-weighted last-10 form heuristic** (never equal roster split) and set `projection_status=degraded_heuristic`.
+- **stats.nba.com blocks GitHub-hosted runners.** When it's unreachable, `get_data` fills `games_raw.csv` and `player_game_logs_raw.csv` from ESPN's public box scores (`scripts/espn_ingest.py`) in the same columns, so the weekly retrain still trains on current games. The source used (`nba_api`, `espn_fallback` or `cache`) is recorded under `data_sources` in `pipeline_status_latest.json`. Remaining gaps:
+  - **Unmatched players:** about 9% of ESPN player rows don't map to an NBA player id, mostly rookies, because `players_raw.csv` can't refresh from stats.nba.com. They are skipped and counted in the run log.
+  - **Slow first run:** the first fallback run after a long gap scans up to `ESPN_INGEST_MAX_DAYS` days (about 13 minutes for 200 days). Weekly runs take a minute or two.
+  - **Proxy option:** set the `NBA_API_PROXY` secret to a residential proxy URL to use stats.nba.com directly from CI.
 
-## 6. Model size notes (after shrink)
+  If you prefer to retrain locally instead, run the pipeline and publish from your machine:
 
-| Artifact | Before | After | Technique |
-|----------|--------|-------|-----------|
-| `player_projection_model.pkl` | ~801 MB (4× RF300 deep) | ~0.4 MB | HistGBM depth=5, early stopping |
-| `automl_challenger.pkl` | ~94 MB (RF400) | &lt;1 MB | Drop RF; logreg / HistGBM / XGB |
+  ```powershell
+  $env:PIPELINE_MODE = "once"; $env:PIPELINE_PROFILE = "full"; $env:PIPELINE_FORCE_RETRAIN = "1"
+  py -3 scripts/update_pipeline.py
+  py -3 scripts/r2_sync.py publish --channel models
+  py -3 scripts/r2_sync.py publish --channel data --require-future-games
+  ```
 
-Retrain locally:
+  A local publish skips the CI promotion gate, so check `models/champion_team_model_meta.json` (`promoted`, `score`) before publishing.
+- **Render free tier sleeps** after about 15 minutes idle. The keep-alive monitor in setup step 10 prevents this. A cold start can still happen after a deploy or a platform restart (container boot plus the R2 pull).
+- **Prediction log persistence needs `DATABASE_URL`.** With it set (setup step 9), predictions go to Postgres and survive restarts. Without it, the API falls back to `reports/prediction_log.csv` on the container filesystem, which is lost on every restart.
+- **`models/registry/index.json` has Windows backslash paths** (for example `models/registry\\automl_challenger_...json`) in entries written on Windows. The registry is not published to R2, so CI retrains start from the git copy. On Linux runners, `model_promotion.py` can't find those paths, so it silently skips those candidates.
+- **Calibration is not re-run during retrain.** `tree_probability_calibration.json` comes from `scripts/calibrate_tree_temperature.py`, which is not a retrain step, so a newly published tree model ships with the previous temperature. Re-run it locally and publish models if needed.
+- **Streamlit ops still uses `API_URL`.** It is not wired into the R2 flow; point it at the Render URL.
 
-```bash
-python scripts/train_player_model.py
-python scripts/train_automl_challenger.py
-python scripts/model_promotion.py
-```
+## Streamlit ops (optional)
+
+On [share.streamlit.io](https://share.streamlit.io), set the main file to `streamlit_app.py` and the requirements to `requirements-streamlit.txt`. Then set `API_URL = "https://<service>.onrender.com"` in the app secrets (or as an env var; the sidebar can also override it). Monitoring, pipeline status, smoke tests, and calibration live here, not in the React app.
+
+## Serve bundle (alternative to R2)
+
+`py -3 scripts/export_serve_bundle.py --output serve_bundle` copies `MODEL_FILES`, `DATA_FILES`, and `CONFIG_FILES` (plus optional report CSVs) into a standalone tree with a `serve_bundle_manifest.json`. It is useful for inspecting what the API needs, or for baking artifacts into the image (see the commented `COPY serve_bundle/ /app/` line in `Dockerfile.serve`). It is not the production path: a baked image goes stale until you rebuild it.
 
 ## File map
 
 | File | Role |
 |------|------|
-| `frontend/` | Public Vite + React + TypeScript UI |
-| `frontend/.env.example` | `VITE_API_URL` |
-| `streamlit_app.py` | Ops / monitoring UI |
-| `api/main.py` | Shared FastAPI (+ `CORS_ORIGINS`) |
-| `api/services/` | ESPN standings/scores + NBA CDN photo helpers |
-| `requirements-streamlit.txt` | Streamlit Cloud |
-| `requirements-serve.txt` | API host |
-| `requirements-train.txt` | Local/CI batch + training |
-| `Dockerfile.serve` | Slim API image |
-| `scripts/export_serve_bundle.py` | Build deployable artifact tree |
-| `scripts/update_pipeline.py` | `PIPELINE_PROFILE=full\|fast` |
-| `DEPLOY.md` | This guide |
+| `scripts/artifact_manifest.py` | `DATA_FILES` / `MODEL_FILES` / `CONFIG_FILES` channel lists |
+| `scripts/r2_sync.py` | `publish` / `pull` / `status` / `releases` / `rollback` CLI |
+| `api/services/artifact_sync.py` | Startup sync and background loop in the API |
+| `api/main.py` | FastAPI app, lifespan, `/health` versions, `CORS_ORIGINS` |
+| `api/services/prediction_store.py` | Prediction log in Postgres (`DATABASE_URL`) or CSV |
+| `scripts/migrate_prediction_log.py` | One-time CSV to Postgres import |
+| `scripts/espn_ingest.py` | ESPN box-score fallback for game and player logs |
+| `Dockerfile.serve` | Slim API image (no torch / nba_api) |
+| `render.yaml` | Render Blueprint |
+| `requirements-serve.txt` | API deps (includes boto3) |
+| `requirements-batch.txt` | CI pipeline deps (serve + nba-api, lightgbm, ...) |
+| `.github/workflows/data-refresh.yml` | 3-hourly data channel publish |
+| `.github/workflows/model-retrain.yml` | Weekly retrain + gated models publish |
+| `frontend/vercel.json` | Vercel build and SPA rewrite |
+| `frontend/.env.example` | `VITE_API_URL` local vs production |
+| `scripts/export_serve_bundle.py` | Optional standalone artifact tree |
+| `streamlit_app.py` | Ops UI |

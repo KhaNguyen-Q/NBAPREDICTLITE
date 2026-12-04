@@ -1,0 +1,9 @@
+# GitHub Actions batch jobs: data refresh (fast pipeline) and weekly retrain (full pipeline),
+# plus R2 publish/pull (boto3 comes from requirements-serve.txt).
+# Leaves out torch (only scripts/train_sequential.py, not part of update_pipeline) and streamlit.
+-r requirements-serve.txt
+nba-api>=1.1.10
+apscheduler>=3.10
+scipy>=1.10
+beautifulsoup4>=4.12
+lightgbm>=3.4

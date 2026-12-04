@@ -1,7 +1,9 @@
+import asyncio
 import os
 import json
-import csv
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
 from typing import Dict, Optional
 import re
 import html
@@ -22,10 +24,13 @@ except Exception:
     xgb = None
 
 from scripts.team_utils import find_team_profile
+from api.services.artifact_sync import ArtifactSync, is_enabled as artifact_sync_enabled
 from api.services.live_boxscore import get_live_boxscore
 from api.services.live_scores import get_live_games
+from api.services import prediction_store
 from api.services.player_photos import attach_photo_url, resolve_player_photo
 from api.services.standings import get_standings
+from api.services.ttl_cache import CACHE
 
 app = FastAPI(title='NBA Prediction API', version='0.1.0')
 
@@ -57,7 +62,7 @@ INJURIES_LATEST_PATH = os.path.join('data', 'raw', 'injuries_latest.csv')
 UPCOMING_GAMES_PATH = os.path.join('data', 'raw', 'upcoming_games.csv')
 INFERENCE_FEATURES_PATH = os.path.join('data', 'processed', 'upcoming_inference_features.csv')
 MONITORING_REPORT_PATH = os.path.join('reports', 'monitoring_report.json')
-PREDICTION_LOG_PATH = os.path.join('reports', 'prediction_log.csv')
+PREDICTION_LOG_DB_CACHE_SECONDS = float(os.environ.get("PREDICTION_LOG_DB_CACHE_SECONDS", "60"))
 PREDICTION_QUALITY_REPORT_PATH = os.path.join('reports', 'prediction_quality_report.json')
 CHAMPION_MODEL_PATH = os.path.join('models', 'champion_team_model.pkl')
 TREE_CALIBRATION_PATH = os.path.join('models', 'tree_probability_calibration.json')
@@ -70,12 +75,17 @@ STARTUP_SCHEDULE_DAYS = max(1, int(os.environ.get("STARTUP_SCHEDULE_DAYS", "14")
 # Slim HistGBM player artifact (~0.4MB). Default ON when the file exists so
 # projections are never silent equal-split placeholders. Set LOAD_PLAYER_MODEL=0 to force off.
 _LOAD_PLAYER_ENV = os.environ.get("LOAD_PLAYER_MODEL", "").strip().lower()
-if _LOAD_PLAYER_ENV in {"0", "false", "no"}:
-    LOAD_PLAYER_MODEL = False
-elif _LOAD_PLAYER_ENV in {"1", "true", "yes"}:
-    LOAD_PLAYER_MODEL = True
-else:
-    LOAD_PLAYER_MODEL = os.path.exists(PLAYER_MODEL_PATH)
+
+
+def _resolve_load_player_model() -> bool:
+    if _LOAD_PLAYER_ENV in {"0", "false", "no"}:
+        return False
+    if _LOAD_PLAYER_ENV in {"1", "true", "yes"}:
+        return True
+    return os.path.exists(PLAYER_MODEL_PATH)
+
+
+LOAD_PLAYER_MODEL = _resolve_load_player_model()
 SERVE_PROFILE = os.environ.get("SERVE_PROFILE", "full").strip().lower()  # full | web
 TEAM_CONFIDENCE_Z = float(os.environ.get("TEAM_CONFIDENCE_Z", "1.28"))
 PLAYER_CONFIDENCE_Z = float(os.environ.get("PLAYER_CONFIDENCE_Z", "1.28"))
@@ -90,53 +100,58 @@ tree_model = None
 champion_model = None
 player_projection_artifact = None
 tree_probability_temperature = None
-
-if os.path.exists(MODEL_PATH):
-    try:
-        baseline_model = joblib.load(MODEL_PATH)
-    except Exception:
-        baseline_model = None
-
-if os.path.exists(TREE_MODEL_PATH):
-    try:
-        tree_model = joblib.load(TREE_MODEL_PATH)
-    except Exception:
-        tree_model = None
-
-if os.path.exists(CHAMPION_MODEL_PATH):
-    try:
-        champion_model = joblib.load(CHAMPION_MODEL_PATH)
-    except Exception:
-        champion_model = None
-
-if LOAD_PLAYER_MODEL and os.path.exists(PLAYER_MODEL_PATH):
-    try:
-        player_projection_artifact = joblib.load(PLAYER_MODEL_PATH)
-    except Exception:
-        player_projection_artifact = None
-
-if os.path.exists(TREE_CALIBRATION_PATH):
-    try:
-        with open(TREE_CALIBRATION_PATH, "r", encoding="utf-8") as _cal_fh:
-            _cal = json.load(_cal_fh)
-        _t = float(_cal.get("temperature", 0) or 0)
-        if _t > 0:
-            tree_probability_temperature = _t
-    except Exception:
-        tree_probability_temperature = None
+DEFAULT_TEAM_MODEL = "baseline"
 
 # Prefer champion when present (matches frontend defaultModel); override with DEFAULT_TEAM_MODEL.
 _DEFAULT_TEAM_MODEL_ENV = os.environ.get("DEFAULT_TEAM_MODEL", "").strip().lower()
-if _DEFAULT_TEAM_MODEL_ENV in {"baseline", "tree", "champion"}:
-    DEFAULT_TEAM_MODEL = _DEFAULT_TEAM_MODEL_ENV
-elif champion_model is not None:
-    DEFAULT_TEAM_MODEL = "champion"
-elif baseline_model is not None:
-    DEFAULT_TEAM_MODEL = "baseline"
-elif tree_model is not None:
-    DEFAULT_TEAM_MODEL = "tree"
-else:
-    DEFAULT_TEAM_MODEL = "baseline"
+
+
+def _load_pickle(path):
+    if not os.path.exists(path):
+        return None
+    try:
+        return joblib.load(path)
+    except Exception:
+        return None
+
+
+def _load_tree_temperature():
+    if not os.path.exists(TREE_CALIBRATION_PATH):
+        return None
+    try:
+        with open(TREE_CALIBRATION_PATH, "r", encoding="utf-8") as cal_fh:
+            cal = json.load(cal_fh)
+        temperature = float(cal.get("temperature", 0) or 0)
+    except Exception:
+        return None
+    return temperature if temperature > 0 else None
+
+
+def _load_models():
+    """(Re)load model artifacts from disk into the module globals read by request handlers."""
+    global baseline_model, tree_model, champion_model, player_projection_artifact
+    global tree_probability_temperature, LOAD_PLAYER_MODEL, DEFAULT_TEAM_MODEL
+
+    LOAD_PLAYER_MODEL = _resolve_load_player_model()
+    baseline_model = _load_pickle(MODEL_PATH)
+    tree_model = _load_pickle(TREE_MODEL_PATH)
+    champion_model = _load_pickle(CHAMPION_MODEL_PATH)
+    player_projection_artifact = _load_pickle(PLAYER_MODEL_PATH) if LOAD_PLAYER_MODEL else None
+    tree_probability_temperature = _load_tree_temperature()
+
+    if _DEFAULT_TEAM_MODEL_ENV in {"baseline", "tree", "champion"}:
+        DEFAULT_TEAM_MODEL = _DEFAULT_TEAM_MODEL_ENV
+    elif champion_model is not None:
+        DEFAULT_TEAM_MODEL = "champion"
+    elif baseline_model is not None:
+        DEFAULT_TEAM_MODEL = "baseline"
+    elif tree_model is not None:
+        DEFAULT_TEAM_MODEL = "tree"
+    else:
+        DEFAULT_TEAM_MODEL = "baseline"
+
+
+_load_models()
 
 
 class PredictionRequest(BaseModel):
@@ -1820,28 +1835,15 @@ def _load_pipeline_status():
         return {"available": False, "detail": f"Failed to read pipeline status: {exc}"}
 
 
-def _append_prediction_log_row(row: Dict[str, object]):
-    os.makedirs(os.path.dirname(PREDICTION_LOG_PATH), exist_ok=True)
-    headers = [
-        "predicted_at_utc",
-        "game_id",
-        "game_date",
-        "model",
-        "home_team_id",
-        "away_team_id",
-        "home_win_probability",
-        "away_win_probability",
-        "availability_rows",
-        "availability_age_hours",
-        "availability_is_stale",
-        "availability_is_empty",
-    ]
-    needs_header = not os.path.exists(PREDICTION_LOG_PATH)
-    with open(PREDICTION_LOG_PATH, "a", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=headers)
-        if needs_header:
-            writer.writeheader()
-        writer.writerow({k: row.get(k) for k in headers})
+def _load_prediction_log_for_calibration() -> pd.DataFrame:
+    # Every /predict/team call reads the log; cache briefly so Postgres is not scanned per request.
+    if prediction_store.backend() == "csv":
+        return prediction_store.load_prediction_log_df()
+    return CACHE.get_or_set(
+        "prediction_log_calibration_df",
+        PREDICTION_LOG_DB_CACHE_SECONDS,
+        prediction_store.load_prediction_log_df,
+    )
 
 
 def _team_probability_interval(home_prob: float, request, resolved_game_id: str):
@@ -1891,10 +1893,10 @@ def _team_probability_interval(home_prob: float, request, resolved_game_id: str)
 
 
 def _historical_calibrated_halfwidth(model_choice: str, default_halfwidth: float = 0.08):
-    if not os.path.exists(PREDICTION_LOG_PATH) or not os.path.exists(PROCESSED_DATA_PATH):
+    if not os.path.exists(PROCESSED_DATA_PATH):
         return float(default_halfwidth), 0
     try:
-        pred = pd.read_csv(PREDICTION_LOG_PATH)
+        pred = _load_prediction_log_for_calibration()
         actual = pd.read_csv(PROCESSED_DATA_PATH)
     except Exception:
         return float(default_halfwidth), 0
@@ -2069,15 +2071,41 @@ def _refresh_upcoming_games():
     build_inference_features_main()
 
 
-@app.on_event("startup")
-def startup_event():
-    _run_startup_checks()
-    if not REFRESH_SCHEDULE_ON_STARTUP:
+def _on_data_synced():
+    _OPPONENT_FACTOR_CACHE.clear()
+
+
+# Artifact paths above are relative to the working directory, so releases are pulled there too.
+artifact_sync = ArtifactSync(
+    dest_root=Path.cwd(),
+    on_models_changed=_load_models,
+    on_data_changed=_on_data_synced,
+)
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    await asyncio.to_thread(prediction_store.init_store)
+    if artifact_sync_enabled():
+        await asyncio.to_thread(artifact_sync.sync_once)
+        _run_startup_checks()
+        artifact_sync.start()
+        try:
+            yield
+        finally:
+            await artifact_sync.stop()
         return
-    try:
-        _refresh_upcoming_games()
-    except Exception as exc:
-        print(f"Warning: startup upcoming-games refresh failed: {exc}", flush=True)
+
+    _run_startup_checks()
+    if REFRESH_SCHEDULE_ON_STARTUP:
+        try:
+            _refresh_upcoming_games()
+        except Exception as exc:
+            print(f"Warning: startup upcoming-games refresh failed: {exc}", flush=True)
+    yield
+
+
+app.router.lifespan_context = _lifespan
 
 
 @app.get('/')
@@ -2123,6 +2151,8 @@ def health():
         'pipeline_status_available': bool(pipeline.get("available", False)),
         'pipeline_last_run_id': pipeline.get("run_id"),
         'pipeline_last_status': pipeline.get("status"),
+        **artifact_sync.status(),
+        **prediction_store.status(),
     }
 
 
@@ -2409,7 +2439,7 @@ def predict_team(request: TeamPredictionRequest):
         ),
     }
 
-    _append_prediction_log_row({
+    prediction_store.append_prediction({
         "predicted_at_utc": datetime.now(timezone.utc).isoformat(),
         "game_id": resolved_game_id,
         "game_date": response["game"].get("game_date"),

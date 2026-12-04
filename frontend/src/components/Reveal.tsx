@@ -8,7 +8,7 @@ export default function Reveal({
 }: {
   children: ReactNode
   className?: string
-  as?: 'div' | 'section' | 'article'
+  as?: 'div' | 'section' | 'article' | 'header'
 }) {
   const ref = useRef<HTMLElement | null>(null)
   const [visible, setVisible] = useState(false)

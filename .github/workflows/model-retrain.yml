@@ -1,0 +1,234 @@
+name: Model retrain
+
+# Weekly: pull the current R2 releases, run the full pipeline (nba_api ingest with an ESPN box score
+# fallback when stats.nba.com blocks the runner, feature build, forced retrain, champion promotion),
+# and publish a new models release only when a champion trained in this run was promoted and beat
+# the incumbent by PROMOTION_MIN_IMPROVEMENT.
+on:
+  workflow_dispatch:
+    inputs:
+      skip_heavy_train:
+        description: "Skip the player model and automl challenger (PIPELINE_SKIP_HEAVY_TRAIN=1)"
+        type: boolean
+        default: false
+      require_fresh_games:
+        description: "Block publishing unless games_raw.csv came from nba_api or the ESPN fallback and has games from the last 3 days"
+        type: boolean
+        default: true
+  schedule:
+    - cron: "0 8 * * 1"
+
+# Shared with data-refresh.yml so two jobs never publish to R2 at the same time.
+concurrency:
+  group: r2-artifacts
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+  R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+  DATABASE_URL: ${{ secrets.DATABASE_URL }}
+  NBA_API_PROXY: ${{ secrets.NBA_API_PROXY }}
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  retrain-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check R2 secrets
+        run: |
+          missing=""
+          for name in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error title=Missing R2 secrets::Set these repository secrets:$missing"
+            exit 1
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements-batch.txt
+            requirements-serve.txt
+
+      - name: Install batch deps
+        run: pip install -r requirements-batch.txt
+
+      # An empty bucket (first run) is fine: pull reports version null and keeps the checked-in files.
+      - name: Pull latest data and models from R2
+        run: python scripts/r2_sync.py pull --channel all
+
+      - name: Snapshot incumbent champion
+        shell: bash
+        run: |
+          echo "RUN_STARTED_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+          if [ -f models/champion_team_model_meta.json ]; then
+            cp models/champion_team_model_meta.json "$RUNNER_TEMP/incumbent_meta.json"
+          fi
+
+      - name: Full pipeline with retrain
+        env:
+          PIPELINE_MODE: once
+          PIPELINE_PROFILE: full
+          PIPELINE_FORCE_RETRAIN: "1"
+          PIPELINE_SKIP_HEAVY_TRAIN: ${{ inputs.skip_heavy_train && '1' || '0' }}
+        run: python scripts/update_pipeline.py
+
+      - name: Promotion gate
+        id: gate
+        shell: bash
+        env:
+          REQUIRE_FRESH_GAMES: ${{ (github.event_name != 'workflow_dispatch' || inputs.require_fresh_games) && '1' || '0' }}
+          INCUMBENT_META: ${{ runner.temp }}/incumbent_meta.json
+          METADATA_OUT: ${{ runner.temp }}/model_metadata.json
+        run: |
+          python - <<'PY'
+          import json, os
+          from datetime import datetime, timezone
+
+          started = datetime.fromtimestamp(int(os.environ["RUN_STARTED_EPOCH"]), tz=timezone.utc)
+          min_improvement = float(os.environ.get("PROMOTION_MIN_IMPROVEMENT", "0.005"))
+          problems, warnings = [], []
+
+          def load(path):
+              try:
+                  with open(path, encoding="utf-8") as fh:
+                      return json.load(fh)
+              except (OSError, ValueError):
+                  return None
+
+          run = load("data/raw/pipeline_status_latest.json") or {}
+          retrain = run.get("retrain") or {}
+          if not retrain.get("triggered"):
+              problems.append(f"retrain was not triggered: {retrain.get('reasons')}")
+          steps = {item["step"]: item for item in run.get("steps", [])}
+          for name in ("build_features", "train_baseline", "train_tree_model", "promote_champion_model"):
+              status = (steps.get(name) or {}).get("status")
+              if status != "success":
+                  problems.append(f"step {name} status={status}: {(steps.get(name) or {}).get('error')}")
+          for name in ("train_player_model", "train_automl_challenger"):
+              if name in steps and steps[name]["status"] != "success":
+                  warnings.append(f"optional step {name} failed: {steps[name].get('error')}")
+
+          # get_data reports success even when it falls back to the cached CSV, so freshness needs both a live
+          # source this run (nba_api, or ESPN when stats.nba.com blocks the runner) and recent games in the file.
+          # In the offseason no game is within 3 days, so the gate blocks; dispatch with require_fresh_games=false.
+          games_source = ((run.get("data_sources") or {}).get("games") or {}).get("source")
+          max_game_date = None
+          try:
+              import pandas as pd
+              dates = pd.to_datetime(pd.read_csv("data/raw/games_raw.csv", usecols=["GAME_DATE"])["GAME_DATE"], errors="coerce")
+              if dates.notna().any():
+                  max_game_date = dates.max().date()
+          except Exception as exc:
+              warnings.append(f"could not read GAME_DATE from games_raw.csv: {exc}")
+          games_age_days = (started.date() - max_game_date).days if max_game_date else None
+          games_fresh = games_source in ("nba_api", "espn_fallback") and games_age_days is not None and games_age_days <= 3
+          if not games_fresh:
+              message = (
+                  f"games data not fresh: source={games_source}, latest GAME_DATE={max_game_date} "
+                  f"({games_age_days} days before the run; limit 3)"
+              )
+              (problems if os.environ.get("REQUIRE_FRESH_GAMES") == "1" else warnings).append(message)
+
+          meta = load("models/champion_team_model_meta.json") or {}
+          incumbent = load(os.environ["INCUMBENT_META"]) or {}
+          if not meta:
+              problems.append("models/champion_team_model_meta.json missing or unreadable")
+          elif not meta.get("promoted"):
+              problems.append(f"champion not promoted: {meta.get('promotion_reason')}")
+          else:
+              try:
+                  trained_at = datetime.fromisoformat(str(meta.get("trained_at")))
+              except ValueError:
+                  trained_at = None
+              if trained_at is not None and trained_at.tzinfo is None:
+                  trained_at = trained_at.replace(tzinfo=timezone.utc)
+              if trained_at is None or trained_at < started:
+                  problems.append(f"champion {meta.get('champion_model_name')} was not trained in this run (trained_at={meta.get('trained_at')})")
+              incumbent_score = incumbent.get("score")
+              if incumbent_score is not None:
+                  # model_promotion.py also promotes when the incumbent's source pickle is missing locally,
+                  # so re-apply its score threshold against the incumbent snapshot taken before the run.
+                  required = float(incumbent_score) - min_improvement
+                  if float(meta["score"]) > required:
+                      problems.append(
+                          f"champion score {float(meta['score']):.6f} does not beat incumbent "
+                          f"{float(incumbent_score):.6f} by {min_improvement:.6f}"
+                      )
+          if not os.path.exists("models/champion_team_model.pkl"):
+              problems.append("models/champion_team_model.pkl missing")
+
+          ok = not problems
+          metadata = {
+              "champion_meta": meta,
+              "incumbent_meta": incumbent or None,
+              "pipeline_run_id": run.get("run_id"),
+              "pipeline_status": run.get("status"),
+              "games_refreshed": bool(games_fresh),
+              "games_source": games_source,
+              "games_max_date": max_game_date.isoformat() if max_game_date else None,
+              "git_sha": os.environ.get("GITHUB_SHA"),
+              "workflow_run": f"{os.environ.get('GITHUB_SERVER_URL')}/{os.environ.get('GITHUB_REPOSITORY')}/actions/runs/{os.environ.get('GITHUB_RUN_ID')}",
+          }
+          with open(os.environ["METADATA_OUT"], "w", encoding="utf-8") as fh:
+              json.dump(metadata, fh, indent=2)
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(f"### Promotion gate: {'PASS' if ok else 'BLOCKED'}\n")
+              summary.write(f"- champion: {meta.get('champion_model_name')} score={meta.get('score')} promoted={meta.get('promoted')}\n")
+              summary.write(f"- incumbent: {incumbent.get('champion_model_name')} score={incumbent.get('score')}\n")
+              summary.write(f"- games: source={games_source} latest GAME_DATE={max_game_date}\n")
+              for item in problems:
+                  summary.write(f"- blocked: {item}\n")
+              for item in warnings:
+                  summary.write(f"- warning: {item}\n")
+          for item in warnings:
+              print(f"::warning title=Retrain::{item}")
+          for item in problems:
+              print(f"::notice title=Models not published::{item}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"publish={'true' if ok else 'false'}\n")
+          PY
+
+      - name: Publish models release
+        if: steps.gate.outputs.publish == 'true'
+        run: python scripts/r2_sync.py publish --channel models --metadata "$RUNNER_TEMP/model_metadata.json"
+
+      - name: Publish data release
+        if: steps.gate.outputs.publish == 'true'
+        shell: bash
+        run: |
+          set +e
+          python scripts/r2_sync.py publish --channel data --require-future-games
+          code=$?
+          set -e
+          if [ "$code" -eq 2 ]; then
+            echo "::notice title=Data publish skipped::upcoming_games.csv has no game dated today or later; R2 data/latest.json was left unchanged."
+            exit 0
+          fi
+          exit "$code"
+
+      - name: Upload pipeline logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: retrain-logs
+          path: |
+            logs/pipeline.log
+            data/raw/pipeline_status_latest.json
+            models/champion_team_model_meta.json
+            ${{ runner.temp }}/model_metadata.json
+          if-no-files-found: ignore
+          retention-days: 14

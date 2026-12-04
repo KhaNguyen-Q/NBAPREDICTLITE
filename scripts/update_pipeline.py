@@ -12,6 +12,7 @@ if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
 from scripts.get_data import (
+    DATA_SOURCE_STATUS_PATH,
     fetch_games_data,
     fetch_players_data,
     fetch_player_game_logs_data,
@@ -134,6 +135,9 @@ def run_update_once():
             for item in retrain_info.get("steps", []):
                 results.append(item)
 
+    data_sources = _load_data_sources(since=run_ts)
+    if data_sources:
+        LOGGER.info("Data sources this run: %s", {k: v.get("source") for k, v in data_sources.items()})
     ok = all(item["status"] == "success" for item in results)
     staleness = _compute_staleness_warnings(threshold_hours=STALE_THRESHOLD_HOURS)
     for warning in staleness:
@@ -145,6 +149,7 @@ def run_update_once():
         "completed_at_utc": datetime.now(timezone.utc).isoformat(),
         "status": "success" if ok else "partial_failure",
         "steps": results,
+        "data_sources": data_sources,
         "staleness_warnings": staleness,
         "retrain": retrain_info,
     }
@@ -159,6 +164,26 @@ def run_update_once():
     LOGGER.info(f"Updated latest pipeline status at {PIPELINE_LATEST_STATUS_PATH}")
     LOGGER.info(f"=== Pipeline update run {run_id} completed with status={run_record['status']} ===")
     return run_record
+
+
+def _load_data_sources(since):
+    """Per-dataset source (nba_api | espn_fallback | cache) that get_data recorded during this run."""
+    if not os.path.exists(DATA_SOURCE_STATUS_PATH):
+        return {}
+    try:
+        with open(DATA_SOURCE_STATUS_PATH, "r", encoding="utf-8") as fh:
+            status = json.load(fh)
+    except Exception:
+        return {}
+    fresh = {}
+    for dataset, entry in (status.items() if isinstance(status, dict) else []):
+        try:
+            recorded = datetime.fromisoformat(str(entry.get("recorded_at_utc")))
+        except (AttributeError, ValueError):
+            continue
+        if recorded >= since:
+            fresh[dataset] = entry
+    return fresh
 
 
 def _load_monitoring_payload():

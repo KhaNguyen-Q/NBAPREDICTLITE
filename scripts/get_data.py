@@ -6,7 +6,7 @@ import time
 import requests
 import pandas as pd
 import numpy as np
-from datetime import datetime
+from datetime import datetime, timezone
 from nba_api.stats.endpoints import leaguegamefinder, commonallplayers, playergamelog
 
 # Add project root to sys.path so imports work when scripts are executed directly.
@@ -26,6 +26,10 @@ ESPN_INJURY_URL = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/
 NBA_STATS_HEALTH_URL = os.environ.get("NBA_STATS_HEALTH_URL", "https://stats.nba.com/stats/scoreboardv3")
 NBA_STATS_HEALTH_TIMEOUT = int(os.environ.get("NBA_STATS_HEALTH_TIMEOUT_SECONDS", "6"))
 NBA_STATS_REQUEST_TIMEOUT = int(os.environ.get("NBA_STATS_REQUEST_TIMEOUT_SECONDS", "20"))
+# nba_api has no proxy env var of its own; this is passed to every stats.nba.com call below.
+NBA_API_PROXY = os.environ.get("NBA_API_PROXY", "").strip()
+DATA_SOURCE_STATUS_PATH = os.path.join(RAW_DIR, "data_source_status.json")
+ESPN_FALLBACK_ENABLED = os.environ.get("ESPN_FALLBACK_ENABLED", "1").strip().lower() in ("1", "true", "yes")
 ODDS_API_SPORT = os.environ.get('ODDS_API_SPORT', 'basketball_nba')
 ODDS_API_BASE_URL = os.environ.get('ODDS_API_BASE_URL', 'https://api.the-odds-api.com/v4')
 ODDS_API_URL = os.environ.get(
@@ -48,13 +52,66 @@ def ensure_data_dirs():
     os.makedirs(RAW_DIR, exist_ok=True)
 
 
+def _nba_proxy_kwargs():
+    return {"proxy": NBA_API_PROXY} if NBA_API_PROXY else {}
+
+
 def _stats_api_is_reachable(timeout_seconds=NBA_STATS_HEALTH_TIMEOUT):
     headers = {"User-Agent": "Mozilla/5.0", "Referer": "https://www.nba.com/"}
+    proxies = {"http": NBA_API_PROXY, "https": NBA_API_PROXY} if NBA_API_PROXY else None
     try:
-        resp = requests.get(NBA_STATS_HEALTH_URL, timeout=timeout_seconds, headers=headers)
+        resp = requests.get(NBA_STATS_HEALTH_URL, timeout=timeout_seconds, headers=headers, proxies=proxies)
         return 200 <= resp.status_code < 500
     except Exception:
         return False
+
+
+def _record_data_source(dataset, source, **details):
+    """Merge one dataset's source into data_source_status.json; update_pipeline copies it into the run status."""
+    status = {}
+    if os.path.exists(DATA_SOURCE_STATUS_PATH):
+        try:
+            with open(DATA_SOURCE_STATUS_PATH, "r", encoding="utf-8") as fh:
+                status = json.load(fh)
+        except (OSError, ValueError):
+            status = {}
+    status[dataset] = {
+        "source": source,
+        "recorded_at_utc": datetime.now(timezone.utc).isoformat(),
+        **details,
+    }
+    os.makedirs(os.path.dirname(DATA_SOURCE_STATUS_PATH), exist_ok=True)
+    with open(DATA_SOURCE_STATUS_PATH, "w", encoding="utf-8") as fh:
+        json.dump(status, fh, indent=2, default=str)
+
+
+_ESPN_INGEST_SUMMARY = None
+
+
+def _run_espn_ingest():
+    """One ESPN pass fills both games_raw.csv and player_game_logs_raw.csv; later callers reuse it."""
+    global _ESPN_INGEST_SUMMARY
+    if _ESPN_INGEST_SUMMARY is None:
+        from scripts.espn_ingest import ingest
+
+        _ESPN_INGEST_SUMMARY = ingest(raw_dir=RAW_DIR)
+    return _ESPN_INGEST_SUMMARY
+
+
+def _espn_fallback_or_cache(dataset, save_path, columns, label, reason):
+    if ESPN_FALLBACK_ENABLED:
+        try:
+            summary = _run_espn_ingest()
+            data = pd.read_csv(save_path)
+            _record_data_source(dataset, "espn_fallback", reason=reason, rows=len(data), espn_ingest=summary)
+            print(f"Using {label} from {save_path} with ESPN fill-in ({len(data)} rows)")
+            return data
+        except Exception as exc:
+            print(f"Warning: ESPN fallback for {label} failed: {exc}")
+            reason = f"{reason}; ESPN fallback failed: {exc}"
+    data = _fallback_existing_or_empty(save_path=save_path, columns=columns, label=label)
+    _record_data_source(dataset, "cache", reason=reason, rows=len(data))
+    return data
 
 
 def _fallback_existing_or_empty(save_path, columns, label):
@@ -128,20 +185,26 @@ def _map_injury_severity(injury):
 def fetch_games_data(save_path=os.path.join(RAW_DIR, "games_raw.csv")):
     print("Fetching games from NBA API...")
     if not _stats_api_is_reachable():
-        print("Warning: stats.nba.com unreachable; skipping games fetch.")
-        return _fallback_existing_or_empty(
+        print("Warning: stats.nba.com unreachable; filling games from ESPN.")
+        return _espn_fallback_or_cache(
+            dataset='games',
             save_path=save_path,
             columns=['TEAM_ID', 'TEAM_ABBREVIATION', 'GAME_ID', 'GAME_DATE'],
             label='games data',
+            reason='stats.nba.com unreachable',
         )
     try:
-        games = leaguegamefinder.LeagueGameFinder(timeout=NBA_STATS_REQUEST_TIMEOUT).get_data_frames()[0]
+        games = leaguegamefinder.LeagueGameFinder(
+            timeout=NBA_STATS_REQUEST_TIMEOUT, **_nba_proxy_kwargs()
+        ).get_data_frames()[0]
     except Exception as exc:
         print(f"Warning: failed to fetch games from NBA API: {exc}")
-        return _fallback_existing_or_empty(
+        return _espn_fallback_or_cache(
+            dataset='games',
             save_path=save_path,
             columns=['TEAM_ID', 'TEAM_ABBREVIATION', 'GAME_ID', 'GAME_DATE'],
             label='games data',
+            reason=f'leaguegamefinder failed: {exc}',
         )
 
     # Filter to only the 30 NBA franchises (exclude overseas and affiliate teams)
@@ -153,6 +216,7 @@ def fetch_games_data(save_path=os.path.join(RAW_DIR, "games_raw.csv")):
         games = games[games['TEAM_ABBREVIATION'].astype(str).str.upper().isin(nba_abbr)]
 
     games.to_csv(save_path, index=False)
+    _record_data_source('games', 'nba_api', rows=len(games))
     print(f"Saved raw games to {save_path} (filtered to {len(games)} NBA rows)")
     return games
 
@@ -162,27 +226,25 @@ def fetch_players_data(save_path=os.path.join(RAW_DIR, "players_raw.csv")):
     season = _get_current_season()
     print(f"Fetching current NBA players for season {season}...")
 
+    player_columns = ['PLAYER_ID', 'PLAYER_NAME', 'TEAM_ID', 'TEAM_ABBREVIATION', 'ROSTER_STATUS']
     if not _stats_api_is_reachable():
         print("Warning: stats.nba.com unreachable; skipping player fetch.")
-        return _fallback_existing_or_empty(
-            save_path=save_path,
-            columns=['PLAYER_ID', 'PLAYER_NAME', 'TEAM_ID', 'TEAM_ABBREVIATION', 'ROSTER_STATUS'],
-            label='players data',
-        )
+        cached = _fallback_existing_or_empty(save_path=save_path, columns=player_columns, label='players data')
+        _record_data_source('players', 'cache', reason='stats.nba.com unreachable', rows=len(cached))
+        return cached
     try:
         players_df = commonallplayers.CommonAllPlayers(
             season=season,
             league_id='00',
             is_only_current_season=1,
             timeout=NBA_STATS_REQUEST_TIMEOUT,
+            **_nba_proxy_kwargs(),
         ).get_data_frames()[0]
     except Exception as exc:
         print(f"Warning: failed to fetch player data from NBA API: {exc}")
-        return _fallback_existing_or_empty(
-            save_path=save_path,
-            columns=['PLAYER_ID', 'PLAYER_NAME', 'TEAM_ID', 'TEAM_ABBREVIATION', 'ROSTER_STATUS'],
-            label='players data',
-        )
+        cached = _fallback_existing_or_empty(save_path=save_path, columns=player_columns, label='players data')
+        _record_data_source('players', 'cache', reason=f'commonallplayers failed: {exc}', rows=len(cached))
+        return cached
 
     if not players_df.empty:
         if 'TEAM_ID' in players_df.columns:
@@ -216,6 +278,7 @@ def fetch_players_data(save_path=os.path.join(RAW_DIR, "players_raw.csv")):
         ])
 
     players_df.to_csv(save_path, index=False)
+    _record_data_source('players', 'nba_api', rows=len(players_df))
     print(f"Saved players data to {save_path} with {len(players_df)} rows")
     return players_df
 
@@ -228,16 +291,19 @@ def fetch_player_game_logs_data(
     season = _get_current_season()
     logs_frames = []
 
+    log_columns = [
+        'PLAYER_ID', 'TEAM_ID', 'GAME_ID', 'GAME_DATE', 'MATCHUP',
+        'MIN', 'PTS', 'REB', 'AST', 'FG_PCT', 'FG3_PCT', 'FT_PCT',
+        'PLUS_MINUS', 'WL'
+    ]
     if not _stats_api_is_reachable():
-        print("Warning: stats.nba.com unreachable; skipping player log fetch.")
-        return _fallback_existing_or_empty(
+        print("Warning: stats.nba.com unreachable; filling player logs from ESPN.")
+        return _espn_fallback_or_cache(
+            dataset='player_logs',
             save_path=save_path,
-            columns=[
-                'PLAYER_ID', 'TEAM_ID', 'GAME_ID', 'GAME_DATE', 'MATCHUP',
-                'MIN', 'PTS', 'REB', 'AST', 'FG_PCT', 'FG3_PCT', 'FT_PCT',
-                'PLUS_MINUS', 'WL'
-            ],
+            columns=log_columns,
             label='player logs',
+            reason='stats.nba.com unreachable',
         )
 
     if os.path.exists(players_path):
@@ -275,6 +341,7 @@ def fetch_player_game_logs_data(
                     season=season,
                     season_type_all_star='Regular Season',
                     timeout=PLAYER_LOG_TIMEOUT_SECONDS,
+                    **_nba_proxy_kwargs(),
                 ).get_data_frames()[0]
                 break
             except Exception as exc:
@@ -309,13 +376,16 @@ def fetch_player_game_logs_data(
             logs['GAME_DATE'] = pd.to_datetime(logs['GAME_DATE'], errors='coerce')
             logs = logs.dropna(subset=['GAME_DATE'])
     else:
-        logs = pd.DataFrame(columns=[
-            'PLAYER_ID', 'TEAM_ID', 'GAME_ID', 'GAME_DATE', 'MATCHUP',
-            'MIN', 'PTS', 'REB', 'AST', 'FG_PCT', 'FG3_PCT', 'FT_PCT',
-            'PLUS_MINUS', 'WL'
-        ])
+        return _espn_fallback_or_cache(
+            dataset='player_logs',
+            save_path=save_path,
+            columns=log_columns,
+            label='player logs',
+            reason=f'playergamelog returned no rows for {total} players',
+        )
 
     logs.to_csv(save_path, index=False)
+    _record_data_source('player_logs', 'nba_api', rows=len(logs))
     print(f"Saved player game logs to {save_path} with {len(logs)} rows")
     return logs
 
