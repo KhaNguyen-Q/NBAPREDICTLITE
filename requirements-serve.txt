@@ -1,13 +1,18 @@
 # Slim runtime for the FastAPI prediction host (Render/Railway/Fly/Docker.serve).
 # No torch / lightgbm / streamlit / nba-api — those belong in training or UI layers.
-pandas>=2.0
-numpy>=1.25
-scikit-learn>=1.3
-joblib>=1.3
+# Model pickles must load with the same versions they were trained with.
+pandas==2.3.3
+numpy==2.4.2
+scikit-learn==1.8.0
+joblib==1.5.3
 # CPU-only wheel: plain `xgboost` on Linux also pulls nvidia-nccl-cu12 (~200 MB+).
-xgboost-cpu>=2.1
-fastapi>=0.111
-uvicorn>=0.23
+xgboost-cpu==3.2.0
+# Pinned to the locally verified stack: fastapi 0.165.x's built-in telemetry calls
+# opentelemetry get_logger() with an incompatible signature and 500s every request.
+fastapi==0.135.2
+starlette==1.0.0
+pydantic==2.12.5
+uvicorn==0.42.0
 requests>=2.31
 python-dotenv>=1.0
 boto3>=1.34
