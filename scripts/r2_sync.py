@@ -32,6 +32,9 @@ CHANNELS = ("data", "models")
 DEFAULT_KEEP_RELEASES = 5
 LATEST_NAME = "latest.json"
 RELEASE_MANIFEST_NAME = "manifest.json"
+# Served without auth by public-data-worker; never put anything private under this prefix.
+PUBLIC_PREFIX = "public/"
+UPCOMING_SNAPSHOT_KEY = PUBLIC_PREFIX + "upcoming_games.json"
 
 
 class R2SyncError(RuntimeError):
@@ -182,6 +185,56 @@ def check_future_games(root: Path = REPO_ROOT, today: str | None = None) -> tupl
                 dates.append(value)
     max_date = max(dates) if dates else None
     return bool(max_date and max_date >= today), max_date
+
+
+def build_upcoming_snapshot(root: Path = REPO_ROOT, data_version: str | None = None) -> dict:
+    """Same game shape as the API's /upcoming-games; the frontend drops past dates and applies its limit."""
+    import csv
+
+    path = Path(root) / "data" / "raw" / "upcoming_games.csv"
+    games = []
+    with path.open("r", encoding="utf-8", newline="") as fh:
+        for row in csv.DictReader(fh):
+            game_date = str(row.get("GAME_DATE") or "").strip()[:10]
+            try:
+                home_id = int(float(row["HOME_TEAM_ID"]))
+                away_id = int(float(row["AWAY_TEAM_ID"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not game_date:
+                continue
+            game_id = str(row.get("GAME_ID") or "").strip()
+            # The API reads GAME_ID through pandas as an int, so ids are matched without leading zeros.
+            if game_id.isdigit():
+                game_id = str(int(game_id))
+            games.append({
+                "game_id": game_id,
+                "game_date": game_date,
+                "home_team_id": home_id,
+                "away_team_id": away_id,
+                "home_team_abbr": (row.get("HOME_TEAM_ABBR") or "").strip() or None,
+                "away_team_abbr": (row.get("AWAY_TEAM_ABBR") or "").strip() or None,
+            })
+    games.sort(key=lambda game: (game["game_date"], game["game_id"]))
+    return {
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "data_version": data_version,
+        "games": games,
+    }
+
+
+def publish_public_snapshot(root: Path = REPO_ROOT, data_version: str | None = None, client=None) -> dict:
+    snapshot = build_upcoming_snapshot(root, data_version=data_version)
+    client = client or get_client()
+    client.put_object(
+        Bucket=get_bucket(),
+        Key=UPCOMING_SNAPSHOT_KEY,
+        Body=json.dumps(snapshot, separators=(",", ":")).encode("utf-8"),
+        ContentType="application/json",
+        CacheControl="public, max-age=300",
+    )
+    _log(f"published {UPCOMING_SNAPSHOT_KEY}: {len(snapshot['games'])} games")
+    return snapshot
 
 
 def publish(
@@ -404,6 +457,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Refuse to publish data unless upcoming_games.csv has a GAME_DATE >= today (UTC)",
     )
 
+    pub_public = sub.add_parser(
+        "publish-public", help=f"Write the public schedule snapshot to {UPCOMING_SNAPSHOT_KEY}"
+    )
+    pub_public.add_argument("--root", default=str(REPO_ROOT))
+    pub_public.add_argument("--data-version", default=None)
+    pub_public.add_argument("--output", default=None, help="Write the snapshot to this file instead of R2")
+
     pull = sub.add_parser("pull", help="Download the latest release into the repo tree")
     pull.add_argument("--channel", choices=CHANNELS + ("all",), required=True)
     pull.add_argument("--dest", default=str(REPO_ROOT))
@@ -437,6 +497,14 @@ def main(argv: list[str] | None = None) -> int:
                 metadata=metadata,
             )
             print(json.dumps({k: manifest[k] for k in ("channel", "version", "created_at_utc")} | {"files": len(manifest["files"])}, indent=2))
+        elif args.command == "publish-public":
+            if args.output:
+                snapshot = build_upcoming_snapshot(Path(args.root), data_version=args.data_version)
+                with open(args.output, "w", encoding="utf-8") as fh:
+                    json.dump(snapshot, fh, separators=(",", ":"))
+            else:
+                snapshot = publish_public_snapshot(Path(args.root), data_version=args.data_version)
+            print(json.dumps({"key": UPCOMING_SNAPSHOT_KEY, "games": len(snapshot["games"])}, indent=2))
         elif args.command == "pull":
             client = get_client()
             for channel in _channels_arg(args.channel):

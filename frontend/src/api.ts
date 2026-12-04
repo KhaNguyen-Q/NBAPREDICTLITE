@@ -46,7 +46,41 @@ export function getApiBaseUrl(): string {
   return API_URL
 }
 
-export function fetchUpcomingGames(limit = 50): Promise<UpcomingGamesResponse> {
+// Static schedule published to R2 every data refresh and served by public-data-worker, which
+// never sleeps. Lets the schedule render while a spun-down free Render instance cold-starts.
+const SNAPSHOT_URL = String(import.meta.env.VITE_SNAPSHOT_URL ?? '').replace(/\/$/, '')
+const SNAPSHOT_TIMEOUT_MS = 4000
+
+let wakeStarted = false
+
+/** Fire-and-forget request so Render starts booting before the user needs live data or predictions. */
+export function wakeApi(): void {
+  if (wakeStarted) return
+  wakeStarted = true
+  fetch(`${API_URL}/health`, { cache: 'no-store' }).catch(() => undefined)
+}
+
+async function fetchUpcomingSnapshot(limit: number): Promise<UpcomingGamesResponse | null> {
+  if (!SNAPSHOT_URL) return null
+  try {
+    const response = await fetch(`${SNAPSHOT_URL}/upcoming_games.json`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(SNAPSHOT_TIMEOUT_MS),
+    })
+    if (!response.ok) return null
+    const payload = (await response.json()) as UpcomingGamesResponse
+    // Same cutoff as the API: games dated today (UTC) or later.
+    const todayUtc = new Date().toISOString().slice(0, 10)
+    const games = (payload.games || []).filter((game) => game.game_date >= todayUtc).slice(0, limit)
+    return games.length ? { games } : null
+  } catch {
+    return null
+  }
+}
+
+export async function fetchUpcomingGames(limit = 50): Promise<UpcomingGamesResponse> {
+  const snapshot = await fetchUpcomingSnapshot(limit)
+  if (snapshot) return snapshot
   return requestJson<UpcomingGamesResponse>(`/upcoming-games?limit=${limit}`)
 }
 

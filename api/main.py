@@ -15,7 +15,7 @@ import joblib
 import numpy as np
 import pandas as pd
 import requests
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 try:
@@ -50,6 +50,30 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Browser max-age per read-only GET route, kept at or below the server-side TTL caches so a
+# browser never holds data longer than the API would. Every request served from the browser
+# cache is one less request waking a spun-down free Render instance.
+_CACHE_RULES = (
+    (re.compile(r'^/upcoming-games$'), 'public, max-age=300, stale-while-revalidate=3600'),
+    (re.compile(r'^/standings$'), 'public, max-age=600, stale-while-revalidate=3600'),
+    (re.compile(r'^/games/live$'), 'public, max-age=60, stale-while-revalidate=60'),
+    (re.compile(r'^/games/live/[^/]+/boxscore$'), 'public, max-age=30, stale-while-revalidate=30'),
+    (re.compile(r'^/players/\d+/photo$'), 'public, max-age=86400, stale-while-revalidate=604800'),
+    (re.compile(r'^/health$'), 'no-store'),
+)
+
+
+@app.middleware('http')
+async def _cache_control(request: Request, call_next):
+    response = await call_next(request)
+    if request.method in ('GET', 'HEAD') and 'cache-control' not in response.headers:
+        path = request.url.path
+        for pattern, value in _CACHE_RULES:
+            if pattern.match(path):
+                response.headers['Cache-Control'] = value if response.status_code == 200 else 'no-store'
+                break
+    return response
 
 MODEL_PATH = os.path.join('models', 'logistic_baseline.pkl')
 TREE_MODEL_PATH = os.path.join('models', 'xgb_tree_model.pkl')
