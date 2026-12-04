@@ -2,7 +2,7 @@ services:
   api:
     build:
       context: .
-      dockerfile: Dockerfile.serve
+      dockerfile: Dockerfile
     container_name: nba_prediction_api
     ports:
       - "8000:8000"
@@ -20,7 +20,9 @@ services:
 
   # Heavy lift: nightly/full ingest + optional retrain (not on the web request path)
   scheduler:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.train
     container_name: nba_pipeline_scheduler
     environment:
       - PIPELINE_MODE=scheduler
@@ -37,7 +39,9 @@ services:
 
   # Fast layer refresh only (schedule/injuries/inference) — optional companion to full scheduler
   serve_refresh:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.train
     container_name: nba_serve_refresh
     profiles: ["refresh"]
     environment:
@@ -49,7 +53,9 @@ services:
     command: ["python", "scripts/update_pipeline.py"]
 
   streamlit:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.train
     container_name: nba_streamlit_dashboard
     ports:
       - "8501:8501"

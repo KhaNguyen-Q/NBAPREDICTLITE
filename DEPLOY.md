@@ -6,7 +6,7 @@ Production is split into three parts that only talk to each other through a Clou
 |------|---------------|--------------|
 | **Batch jobs** | GitHub Actions | `data-refresh.yml` every 3h (fast pipeline, publishes the **data** channel); `model-retrain.yml` weekly (full pipeline + retrain, publishes **models** and data only if the promotion gate passes) |
 | **Artifact store** | Cloudflare R2 | Single source of truth. Versioned releases per channel; `latest.json` points at the current one |
-| **API** | Render (Docker, `Dockerfile.serve`) | Read-only FastAPI. Pulls the latest releases at startup and every `ARTIFACT_SYNC_MINUTES`, hot-reloads models on change. Never scrapes NBA.com or trains |
+| **API** | Render (Docker, `Dockerfile`) | Read-only FastAPI. Pulls the latest releases at startup and every `ARTIFACT_SYNC_MINUTES`, hot-reloads models on change. Never scrapes NBA.com or trains |
 | **Public UI** | Vercel | Static Vite/React build in `frontend/`, calls the API at `VITE_API_URL` |
 | **Ops UI** (optional) | Streamlit Community Cloud | `streamlit_app.py`, calls `API_URL` |
 
@@ -122,7 +122,7 @@ When you're done, close the shell or clear the variables (`Remove-Item Env:R2_*`
 
 ### 6. Deploy the API on Render (Blueprint)
 
-1. In Render, go to **New**, then **Blueprint**, and select this repo. Render reads `render.yaml` and creates the `nba-predictor-api` web service (Docker, `Dockerfile.serve`, free plan, `healthCheckPath: /health`).
+1. In Render, go to **New**, then **Blueprint**, and select this repo. Render reads `render.yaml` and creates the `nba-predictor-api` web service (Docker, `Dockerfile`, free plan, `healthCheckPath: /health`).
 2. Fill in the `sync: false` variables when prompted:
    - `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`: use the **read-only** token.
    - `CORS_ORIGINS`: leave it as a placeholder for now and set it in step 8.
@@ -169,7 +169,7 @@ After this, GitHub Actions keeps R2 fresh, and Render picks up new releases with
 
 ## Environment variables
 
-### API (Render / `Dockerfile.serve`)
+### API (Render / `Dockerfile`)
 
 | Variable | Default in image / Blueprint | Purpose |
 |----------|------------------------------|---------|
@@ -312,7 +312,7 @@ On [share.streamlit.io](https://share.streamlit.io), set the main file to `strea
 
 ## Serve bundle (alternative to R2)
 
-`py -3 scripts/export_serve_bundle.py --output serve_bundle` copies `MODEL_FILES`, `DATA_FILES`, and `CONFIG_FILES` (plus optional report CSVs) into a standalone tree with a `serve_bundle_manifest.json`. It is useful for inspecting what the API needs, or for baking artifacts into the image (see the commented `COPY serve_bundle/ /app/` line in `Dockerfile.serve`). It is not the production path: a baked image goes stale until you rebuild it.
+`py -3 scripts/export_serve_bundle.py --output serve_bundle` copies `MODEL_FILES`, `DATA_FILES`, and `CONFIG_FILES` (plus optional report CSVs) into a standalone tree with a `serve_bundle_manifest.json`. It is useful for inspecting what the API needs, or for baking artifacts into the image (see the commented `COPY serve_bundle/ /app/` line in `Dockerfile`). It is not the production path: a baked image goes stale until you rebuild it.
 
 ## File map
 
@@ -325,7 +325,8 @@ On [share.streamlit.io](https://share.streamlit.io), set the main file to `strea
 | `api/services/prediction_store.py` | Prediction log in Postgres (`DATABASE_URL`) or CSV |
 | `scripts/migrate_prediction_log.py` | One-time CSV to Postgres import |
 | `scripts/espn_ingest.py` | ESPN box-score fallback for game and player logs |
-| `Dockerfile.serve` | Slim API image (no torch / nba_api) |
+| `Dockerfile` | Slim API image (no torch / nba_api) |
+| `Dockerfile.train` | Full training / pipeline / Streamlit image (docker-compose only) |
 | `render.yaml` | Render Blueprint |
 | `requirements-serve.txt` | API deps (includes boto3) |
 | `requirements-batch.txt` | CI pipeline deps (serve + nba-api, lightgbm, ...) |
