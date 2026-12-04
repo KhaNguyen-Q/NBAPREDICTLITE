@@ -1,9 +1,9 @@
 {
-  "generated_at_utc": "2026-12-02T18:13:05.315019+00:00",
+  "generated_at_utc": "2026-12-04T19:46:45.292324+00:00",
   "source_used": "nba_api",
-  "rows": 20,
+  "rows": 17,
   "details": {
-    "nba_api_success_days": 10,
-    "nba_api_fail_days": 4
+    "nba_api_success_days": 7,
+    "nba_api_fail_days": 0
   }
 }

@@ -1,36 +1,37 @@
 {
-  "run_id": "20261128_192232",
+  "run_id": "20261204_194641",
   "pipeline_profile": "fast",
-  "started_at_utc": "2026-11-28T19:22:32.944036+00:00",
-  "completed_at_utc": "2026-11-28T19:22:37.433457+00:00",
+  "started_at_utc": "2026-12-04T19:46:41.882007+00:00",
+  "completed_at_utc": "2026-12-04T19:46:49.012180+00:00",
   "status": "success",
   "steps": [
     {
       "step": "fetch_schedule",
       "status": "success",
-      "elapsed_sec": 2.42
+      "elapsed_sec": 3.41
     },
     {
       "step": "fetch_availability",
       "status": "success",
-      "elapsed_sec": 1.27
+      "elapsed_sec": 1.32
     },
     {
       "step": "build_inference_features",
       "status": "success",
-      "elapsed_sec": 0.32
+      "elapsed_sec": 0.37
     },
     {
       "step": "generate_monitoring_report",
       "status": "success",
-      "elapsed_sec": 0.22
+      "elapsed_sec": 0.2
     },
     {
       "step": "generate_prediction_quality_report",
       "status": "success",
-      "elapsed_sec": 0.26
+      "elapsed_sec": 1.81
     }
   ],
+  "data_sources": {},
   "staleness_warnings": [],
   "retrain": {
     "triggered": false,
