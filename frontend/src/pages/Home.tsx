@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { defaultModel, fetchLiveGames, fetchUpcomingGames, getApiBaseUrl } from '../api'
+import { defaultModel, fetchLiveGames, fetchUpcomingGames } from '../api'
 import AppShell from '../components/AppShell'
 import LatestNewsWidget from '../components/LatestNewsWidget'
 import {
