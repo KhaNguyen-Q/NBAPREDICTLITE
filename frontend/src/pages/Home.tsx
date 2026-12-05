@@ -348,7 +348,6 @@ export default function Home() {
             <option value="baseline">Baseline</option>
           </select>
         </label>
-        <p className="rail-meta">API {getApiBaseUrl()}</p>
       </div>
       <TopPredictionsWidget games={games} model={model} />
       <LatestNewsWidget />
