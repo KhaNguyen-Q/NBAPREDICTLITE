@@ -1,0 +1,56 @@
+name: Roster sync
+
+# Monthly ESPN roster sync into Postgres (roster_players / roster_team_state / roster_changes).
+# Each run lists all 30 rosters (30 small requests) and only fetches players that changed.
+# Run it by hand from the Actions tab after a trade deadline or a big signing day.
+# Add at .github/workflows/roster-sync.yml (the bot's token cannot write workflow files).
+on:
+  workflow_dispatch:
+    inputs:
+      refresh_details:
+        description: "Also refetch every rostered player's details (jersey/position drift)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "0 9 1 * *" # 09:00 UTC on the 1st of each month
+
+concurrency:
+  group: roster-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check DATABASE_URL secret
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error title=Missing secret::Set the DATABASE_URL repository secret (pooled Neon production URL)."
+            exit 1
+          fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-serve.txt
+
+      - name: Install deps
+        run: pip install -r requirements-serve.txt "nba-api>=1.1.10"
+
+      - name: Sync rosters
+        run: |
+          args=""
+          if [ "${{ github.event.inputs.refresh_details }}" = "true" ]; then args="--refresh-details"; fi
+          python scripts/sync_espn_rosters.py $args | tee sync.log
+          grep '^ROSTER_SYNC_SUMMARY' sync.log | sed 's/^ROSTER_SYNC_SUMMARY /```json\n/; s/$/\n```/' >> "$GITHUB_STEP_SUMMARY" || true
