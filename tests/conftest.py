@@ -11,7 +11,13 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("STRICT_STARTUP_CHECKS", "0")
 os.environ.setdefault("REFRESH_SCHEDULE_ON_STARTUP", "0")
 os.environ.setdefault("LOAD_PLAYER_MODEL", "0")
-os.environ.pop("DATABASE_URL", None)
+for _name in (
+    "DATABASE_URL",
+    "DEV_DATABASE_URL",
+    "DATABASE_URL_UNPOOLED",
+    "ALLOW_PRODUCTION_DATABASE",
+):
+    os.environ.pop(_name, None)
 
 
 @pytest.fixture()

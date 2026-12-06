@@ -158,7 +158,9 @@ def _load_prediction_log(prediction_log_path) -> pd.DataFrame:
     from api.services import prediction_store
 
     if prediction_store.backend() == "postgres":
-        df = prediction_store.load_prediction_log_df()
+        df = prediction_store.load_prediction_log_df(
+            columns=["game_id", "game_date", "home_team_id", "away_team_id"]
+        )
         return df.astype({"game_id": str}) if "game_id" in df.columns else df
     return _read_csv(prediction_log_path, dtype={"game_id": str})
 
