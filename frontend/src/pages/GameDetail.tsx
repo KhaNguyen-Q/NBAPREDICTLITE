@@ -662,6 +662,10 @@ export default function GameDetail() {
 
   const homeBlock = result?.projected_player_performance?.home
   const awayBlock = result?.projected_player_performance?.away
+  const projectionDegraded =
+    result?.projection_status === 'degraded' ||
+    homeBlock?.projection_status === 'degraded' ||
+    awayBlock?.projection_status === 'degraded'
   const homePlayers = homeBlock?.players || []
   const awayPlayers = awayBlock?.players || []
 
@@ -967,7 +971,13 @@ export default function GameDetail() {
                   block={homeBlock}
                 />
               )}
-              {projectionState === 'ready' && projTab === 'h2h' && (
+              {projectionState === 'ready' && projTab === 'h2h' && projectionDegraded && (
+                <p className="status" role="status" aria-live="polite">
+                  Projected team totals failed our consistency checks, so the head-to-head comparison is
+                  hidden. Player lines are still shown on the Away and Home tabs.
+                </p>
+              )}
+              {projectionState === 'ready' && projTab === 'h2h' && !projectionDegraded && (
                 <HeadToHeadCompare
                   awayAbbr={away.abbr}
                   homeAbbr={home.abbr}
