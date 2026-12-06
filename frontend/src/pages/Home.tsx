@@ -399,6 +399,8 @@ export default function Home() {
         <label className="field">
           <span>Default for predictions</span>
           <select
+            id="slate-model-select"
+            name="model"
             value={model}
             onChange={(e) => setModel(e.target.value as ModelChoice)}
           >
