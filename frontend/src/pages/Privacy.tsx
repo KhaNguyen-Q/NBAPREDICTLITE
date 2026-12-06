@@ -1,8 +1,10 @@
 import { Link } from 'react-router-dom'
 import AppShell from '../components/AppShell'
 import LatestNewsWidget from '../components/LatestNewsWidget'
+import { useDocumentMeta } from '../hooks/useDocumentMeta'
 
 export default function Privacy() {
+  useDocumentMeta({ title: 'Privacy', description: 'Privacy policy for Court Line, an NBA prediction demo.' })
   return (
     <AppShell
       rightRail={

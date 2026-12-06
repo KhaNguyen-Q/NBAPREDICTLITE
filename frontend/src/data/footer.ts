@@ -20,13 +20,11 @@ export const FOOTER_TRADEMARK = `© ${new Date().getFullYear()} Court Line. All 
 
 export const FOOTER_LINKS: FooterLink[] = [
   { label: 'Slate', href: '/' },
-  { label: 'API docs', href: 'http://127.0.0.1:8000/docs', external: true },
   { label: 'Privacy', href: '/privacy' },
   { label: 'Terms', href: '/terms' },
 ]
 
+// Only real destinations. Add X / email here once the project has real accounts.
 export const FOOTER_SOCIAL: FooterSocial[] = [
-  { label: 'X / Twitter', href: 'https://x.com', icon: '𝕏' },
-  { label: 'GitHub', href: 'https://github.com', icon: '⌥' },
-  { label: 'Email', href: 'mailto:hello@example.com', icon: '✉' },
+  { label: 'GitHub', href: 'https://github.com/KhaNguyen-Q/NBAPREDICTLITE', icon: '⌥' },
 ]

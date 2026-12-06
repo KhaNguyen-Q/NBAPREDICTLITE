@@ -1,0 +1,9 @@
+{
+  "name": "Court Line · NBA predictions",
+  "short_name": "Court Line",
+  "start_url": "/",
+  "display": "browser",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [{ "src": "/favicon.svg", "type": "image/svg+xml", "sizes": "any" }]
+}

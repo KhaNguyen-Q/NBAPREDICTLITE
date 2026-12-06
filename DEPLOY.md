@@ -194,6 +194,13 @@ After this, GitHub Actions keeps R2 fresh, and Render picks up new releases with
 | `DATABASE_URL` | unset (secret) | Postgres for the prediction log. Unset means `reports/prediction_log.csv` |
 | `PREDICTION_LOG_DB_CACHE_SECONDS` | `60` | How long the API caches the log it reads back for confidence calibration |
 | `PORT` | set by Render | Listen port (falls back to 8000) |
+| `ADMIN_API_TOKEN` | unset (secret) | Unlocks diagnostics (`/health` details, `/features`, `/monitoring`, `/prediction-quality`, `/pipeline-status`, `/sample-features`) for callers sending `X-Admin-Token: <token>`, and exempts them from the predict rate limit. Set the same value in the Streamlit ops app secrets. On `SERVE_PROFILE=web` these routes return 404 without it |
+| `DIAGNOSTICS_PUBLIC` | unset | `1` reopens the diagnostics routes to everyone (not recommended in production) |
+| `API_DOCS_ENABLED` | unset (off on `web`, on otherwise) | `1` serves `/docs`, `/redoc` and `/openapi.json` on the web profile |
+| `PREDICT_RATE_LIMIT_PER_MINUTE` | `30` | Per-client (`CF-Connecting-IP`) limit on `/predict*`; `0` disables. In-process only, so add a Cloudflare rate-limit rule for a shared limit |
+| `PLAYER_PROJECTION_TIMEOUT_SECONDS` | `15` | Time budget for player projections in `POST /predict/team`. Past it the response carries `projection_status: pending` and the result is cached when it finishes |
+| `PLAYER_PROJECTION_CACHE_SECONDS`, `PLAYER_PROJECTION_WORKERS` | `900`, `2` | Projection result cache TTL (also keyed on artifact versions) and worker threads |
+| `HEADLINES_TIMEOUT_SECONDS`, `HEADLINES_CACHE_SECONDS` | `7`, `900` | Budget and cache for the Google News headlines in `POST /predict/team` |
 
 ### CI (GitHub Actions)
 
@@ -232,11 +239,11 @@ Both workflows share the `r2-artifacts` concurrency group, so they never publish
 ## Verify
 
 ```powershell
-curl https://<service>.onrender.com/health
+curl -H "X-Admin-Token: $env:ADMIN_API_TOKEN" https://<service>.onrender.com/health
 py -3 scripts/r2_sync.py status   # with R2 env vars set
 ```
 
-In `/health`, check:
+Without the token, `/health` on the web profile only returns `{"status": "ok"}` (enough for uptime monitors and Render's health check). With it, check:
 
 - `artifact_sync_enabled: true`
 - `data_version` and `model_version` match `version` in `data/latest.json` and `models/latest.json` (from `status`)

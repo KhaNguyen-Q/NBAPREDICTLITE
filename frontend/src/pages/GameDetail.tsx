@@ -24,6 +24,7 @@ import {
   resolveBoxScoreColumns,
 } from '../lib/boxScore'
 import { useDeferredSection } from '../hooks/useDeferredSection'
+import { useDocumentMeta } from '../hooks/useDocumentMeta'
 import { humanizeImpact, humanizeKey } from '../lib/labels'
 import { withMinDuration } from '../lib/minDuration'
 import { displayTeamName, getTeamMeta } from '../teams'
@@ -651,10 +652,16 @@ export default function GameDetail() {
           </p>
         )}
         <p className="rail-meta">
-          ID {gameId}
-          {game?.feature_as_of_date ? ` · features ${game.feature_as_of_date}` : ''}
+          Applies to this game. The slate's model picker only sets the starting choice.
         </p>
-        <p className="rail-meta">API {getApiBaseUrl()}</p>
+        {game?.feature_as_of_date ? (
+          <p className="rail-meta">Team form as of {game.feature_as_of_date}</p>
+        ) : null}
+        {import.meta.env.DEV ? (
+          <p className="rail-meta">
+            Debug · ID {gameId} · API {getApiBaseUrl()}
+          </p>
+        ) : null}
       </div>
       <LatestNewsWidget />
     </>
@@ -662,6 +669,10 @@ export default function GameDetail() {
 
   const awayName = game?.away_team_name || liveGame?.away?.name || displayTeamName(away)
   const homeName = game?.home_team_name || liveGame?.home?.name || displayTeamName(home)
+  useDocumentMeta({
+    title: `${away.abbr} @ ${home.abbr} prediction`,
+    description: `Win probability, player projections and explainability for ${awayName} at ${homeName}.`,
+  })
   const headerDate =
     game?.game_date ||
     liveGame?.game_date ||
@@ -704,10 +715,7 @@ export default function GameDetail() {
               </div>
             </div>
           </div>
-          <p className="lede">
-            Game {gameId}
-            {liveGame?.status_detail ? ` · ${liveGame.status_detail}` : ''}
-          </p>
+          {liveGame?.status_detail ? <p className="lede">{liveGame.status_detail}</p> : null}
         </Reveal>
 
         {error && (

@@ -45,9 +45,22 @@ def label_for_team(team):
     return f"{team['name']} ({team['abbreviation']}) [{team['team_id']}]"
 
 
+def _admin_headers():
+    """X-Admin-Token for the API's diagnostics routes (/health details, /monitoring, ...).
+
+    Set ADMIN_API_TOKEN in Streamlit secrets or the environment to the same value as on Render.
+    """
+    token = os.getenv("ADMIN_API_TOKEN", "")
+    try:
+        token = str(st.secrets.get("ADMIN_API_TOKEN", token) or token)
+    except Exception:
+        pass
+    return {"X-Admin-Token": token} if token else {}
+
+
 def safe_get_json(url, timeout=20):
     try:
-        response = requests.get(url, timeout=timeout)
+        response = requests.get(url, timeout=timeout, headers=_admin_headers())
         response.raise_for_status()
         return response.json(), None
     except Exception as exc:
@@ -56,7 +69,7 @@ def safe_get_json(url, timeout=20):
 
 def safe_post_json(url, payload, timeout=30):
     try:
-        response = requests.post(url, json=payload, timeout=timeout)
+        response = requests.post(url, json=payload, timeout=timeout, headers=_admin_headers())
         response.raise_for_status()
         return response.json(), None
     except Exception as exc:
