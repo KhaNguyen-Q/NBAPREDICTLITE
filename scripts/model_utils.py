@@ -202,10 +202,18 @@ def write_registry_entry(
 
 
 def leakage_safe_team_features(df: pd.DataFrame) -> List[str]:
-    numeric_cols = [c for c in df.select_dtypes(include=[np.number]).columns if c not in LEAKAGE_EXACT_COLUMNS]
+    """Numeric team-row columns that are safe as features (legacy team-row tools: backtest, ensemble).
+
+    The team models themselves train on game rows built by api.services.game_model, whose allowlist is
+    stricter. This keeps the same denylist so GAME_ID, SEASON_ID, *_ID and date-like columns are
+    dropped here too.
+    """
+    from api.services.game_model import DENYLIST, _LEAKY_PATTERN
+
+    numeric_cols = df.select_dtypes(include=[np.number]).columns
     safe_cols = []
     for col in numeric_cols:
-        if col in LEAKAGE_EXACT_COLUMNS:
+        if col in LEAKAGE_EXACT_COLUMNS or str(col).upper() in DENYLIST or _LEAKY_PATTERN.search(str(col)):
             continue
         if any(col.startswith(prefix) for prefix in LEAKAGE_PREFIXES):
             continue

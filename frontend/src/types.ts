@@ -127,6 +127,9 @@ export interface ProbabilityReport {
   home_win_ci_high?: number | null
   model_spread_std?: number | null
   calculation_note?: string
+  /** 'single_game_model' (one calibrated home-win probability) or 'normalized_team_models' (legacy). */
+  probability_method?: 'single_game_model' | 'normalized_team_models' | string
+  calibration?: { method?: string | null; split?: unknown; [key: string]: unknown } | null
 }
 
 export interface ExplainFeature {

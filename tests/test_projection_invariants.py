@@ -204,6 +204,20 @@ def test_margin_sign_follows_win_probability(home_prob, home_bias):
         assert pm.invariant_violations(aligned[side]) == []
 
 
+@pytest.mark.parametrize("points_per_minute", [0.545, 0.36])  # ~131 and ~86 points per team before the split
+@pytest.mark.parametrize("home_prob", [0.21, 0.815])
+def test_wide_margin_on_extreme_totals_stays_in_points_range(points_per_minute, home_prob):
+    """A 10-point margin on a 262-point (or 172-point) game must not push a team past 135 (or under 85)."""
+    mins = [34, 33, 31, 30, 28, 26, 24, 22, 20, 18]
+    side = lambda: _finalize([_player(i, m, m * points_per_minute, reb=m * 0.2, ast=m * 0.1) for i, m in enumerate(mins)])
+    aligned = pm.align_to_win_probability({"home": side(), "away": side()}, home_prob)
+    margin = aligned["home"]["totals"]["points"] - aligned["away"]["totals"]["points"]
+    assert margin == pm.margin_for_probability(home_prob)
+    for block in aligned.values():
+        assert pm.POINTS_MIN <= block["totals"]["points"] <= pm.POINTS_MAX
+        assert pm.invariant_violations(block) == []
+
+
 def test_align_keeps_input_unchanged_and_preserves_combined_total():
     original = _two_sided()
     before = copy.deepcopy(original)
