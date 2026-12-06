@@ -1,8 +1,10 @@
+import { useRef } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { AnimatedThemeToggler } from './ui/animated-theme-toggler'
 import LatestNewsWidget from './LatestNewsWidget'
 import SiteFooter from './SiteFooter'
 import StandingsWidget from './StandingsWidget'
+import { DESKTOP_SHELL_MQ, useBidirectionalSticky } from '../hooks/useBidirectionalSticky'
 
 export default function AppShell({
   children,
@@ -13,6 +15,12 @@ export default function AppShell({
 }) {
   const { pathname } = useLocation()
   const onHome = pathname === '/'
+  const railInnerRef = useRef<HTMLDivElement>(null)
+  useBidirectionalSticky(railInnerRef, {
+    offsetTop: 12,
+    offsetBottom: 16,
+    mediaQuery: DESKTOP_SHELL_MQ,
+  })
 
   return (
     <div className="app-frame">
@@ -55,17 +63,19 @@ export default function AppShell({
         </main>
 
         <aside className="x-rail" id="prediction-context" aria-label="Prediction context" tabIndex={-1}>
-          {rightRail ?? (
-            <>
-              <LatestNewsWidget />
-              <div className="rail-card">
-                <h2>About</h2>
-                <p>
-                  Win probabilities, player tables, and explainability from the shared prediction API.
-                </p>
-              </div>
-            </>
-          )}
+          <div className="x-rail-inner" ref={railInnerRef}>
+            {rightRail ?? (
+              <>
+                <LatestNewsWidget />
+                <div className="rail-card">
+                  <h2>About</h2>
+                  <p>
+                    Win probabilities, player tables, and explainability from the shared prediction API.
+                  </p>
+                </div>
+              </>
+            )}
+          </div>
         </aside>
       </div>
       <SiteFooter />

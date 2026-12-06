@@ -82,10 +82,12 @@ export function PageSkeleton({
       </main>
 
       <aside className="x-rail" aria-hidden>
-        <RailCardSkeleton lines={2} />
-        <RailTableSkeleton />
-        <RailListSkeleton rows={4} />
-        <RailListSkeleton rows={3} />
+        <div className="x-rail-inner">
+          <RailCardSkeleton lines={2} />
+          <RailTableSkeleton />
+          <RailListSkeleton rows={4} />
+          <RailListSkeleton rows={3} />
+        </div>
       </aside>
     </div>
   )
