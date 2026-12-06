@@ -1917,14 +1917,25 @@ def _load_pipeline_status():
         return {"available": False, "detail": f"Failed to read pipeline status: {exc}"}
 
 
-def _load_prediction_log_for_calibration() -> pd.DataFrame:
-    # Every /predict/team call reads the log; cache briefly so Postgres is not scanned per request.
+CALIBRATION_LOG_COLUMNS = ("game_id", "home_team_id", "home_win_probability", "model")
+
+
+def _load_prediction_log_for_calibration(model_choice: str, game_ids) -> pd.DataFrame:
+    # Every /predict/team call needs scored rows for this model only, not the whole log.
+    # Cache briefly so Postgres is not queried per request.
+    def _load():
+        return prediction_store.load_prediction_log_df(
+            CALIBRATION_LOG_COLUMNS,
+            model=model_choice,
+            game_ids=game_ids,
+        )
+
     if prediction_store.backend() == "csv":
-        return prediction_store.load_prediction_log_df()
+        return _load()
     return CACHE.get_or_set(
-        "prediction_log_calibration_df",
+        f"prediction_log_calibration_df:{str(model_choice).lower()}",
         PREDICTION_LOG_DB_CACHE_SECONDS,
-        prediction_store.load_prediction_log_df,
+        _load,
     )
 
 
@@ -1978,15 +1989,19 @@ def _historical_calibrated_halfwidth(model_choice: str, default_halfwidth: float
     if not os.path.exists(PROCESSED_DATA_PATH):
         return float(default_halfwidth), 0
     try:
-        pred = _load_prediction_log_for_calibration()
         actual = read_csv_cached(PROCESSED_DATA_PATH)
     except Exception:
         return float(default_halfwidth), 0
-    if pred.empty or actual.empty:
-        return float(default_halfwidth), 0
     needed_pred = {"game_id", "home_team_id", "home_win_probability", "model"}
     needed_actual = {"GAME_ID", "TEAM_ID", "WIN"}
-    if not needed_pred.issubset(pred.columns) or not needed_actual.issubset(actual.columns):
+    if actual.empty or not needed_actual.issubset(actual.columns):
+        return float(default_halfwidth), 0
+    completed_game_ids = actual["GAME_ID"].astype(str).unique().tolist()
+    try:
+        pred = _load_prediction_log_for_calibration(model_choice, completed_game_ids)
+    except Exception:
+        return float(default_halfwidth), 0
+    if pred.empty or not needed_pred.issubset(pred.columns):
         return float(default_halfwidth), 0
 
     pred = pred.copy()

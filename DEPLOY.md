@@ -88,7 +88,7 @@ Go to **Settings**, then **Secrets and variables**, then **Actions**, and add th
 
 Both workflows fail fast with a "Missing R2 secrets" error if any of them is empty.
 
-Optional secrets: `DATABASE_URL` (step 9) and `NBA_API_PROXY` (a residential proxy for stats.nba.com; see Known limitations).
+Optional secrets: `DATABASE_URL` (step 9, use Neon's *pooled* connection string) and `NBA_API_PROXY` (a residential proxy for stats.nba.com; see Known limitations).
 
 ### 4. Refresh the local schedule
 
@@ -148,18 +148,61 @@ Saving env vars triggers a redeploy on Render. When `CORS_ORIGINS` is unset, onl
 
 ### 9. Store the prediction log in Postgres (Neon)
 
-1. Create a free project at [neon.tech](https://neon.tech) and copy its connection string (`postgresql://...?sslmode=require`).
-2. Set `DATABASE_URL` to that string on the Render service and as a GitHub repository secret. The API creates the `prediction_log` table on startup, and both workflows grade predictions from it.
-3. Import the existing CSV once (safe to re-run; existing rows are skipped, `--truncate` re-imports):
+This project uses Neon project **my-first-project** (`cold-cake-39949424`) in **aws-us-east-2** (Ohio), Postgres 18, with a production branch named `production` and a `dev` branch for local work.
+
+#### Region
+
+Neon is in Ohio (`aws-us-east-2`). This repo does not pin a Render region (`render.yaml` has no `region`, so a Blueprint service gets Render's default, Oregon). If the API is in Oregon and Neon is in Ohio, every log query crosses that distance. Put them in the same region: either recreate the Render service in Ohio or move the Neon project to Oregon. Check the service region in the Render dashboard.
+
+Leave Neon scale-to-zero (suspend compute when idle) on the free tier. The API already retries connections that died while the database was asleep; waking it adds about half a second to the first query.
+
+#### Connection strings (pooled vs direct)
+
+Use the **pooled** URL (the hostname contains `-pooler`) for the running API and for GitHub Actions. Render and the workflows both open connections, and the pooler stops them from piling up on the free tier. The app keeps its own pool small (`DATABASE_POOL_MAX`, default `2`) and does not rely on session-level Postgres state, so it is safe with PgBouncer transaction mode.
+
+Use the **direct** (non-pooler) URL only for migrations and schema DDL. Set it as `DATABASE_URL_UNPOOLED` when the app URL is pooled. The API uses that direct URL to create the `prediction_log` table and its indexes on startup; `scripts/migrate_prediction_log.py` uses it for schema setup too.
+
+Do not commit connection strings or passwords. Copy them from the Neon dashboard or:
+
+```text
+neon connection-string production --pooled --project-id cold-cake-39949424
+neon connection-string production --project-id cold-cake-39949424
+```
+
+1. In the Neon dashboard (or with the commands above), copy the **pooled** production connection string.
+2. Set `DATABASE_URL` to that pooled string on the Render service and as a GitHub repository secret. Optionally set `DATABASE_URL_UNPOOLED` on Render to the direct production string. The API creates the `prediction_log` table and indexes on startup, and both workflows grade predictions from it.
+3. Import the existing CSV once (safe to re-run; existing rows are skipped, `--truncate` re-imports). Point this script at the direct URL:
 
    ```powershell
-   $env:DATABASE_URL = "<connection string>"
+   $env:DATABASE_URL_UNPOOLED = "<direct production connection string>"
+   $env:DATABASE_URL = "<pooled production connection string>"
    py -3 scripts/migrate_prediction_log.py
    ```
 
-Without `DATABASE_URL`, the API keeps appending to `reports/prediction_log.csv`.
+Without `DATABASE_URL` (and without a local `DEV_DATABASE_URL`), the API keeps appending to `reports/prediction_log.csv`.
 
-Locally, `neon init --no-config` writes `DATABASE_URL` to `.env.local` (git-ignored). The prediction store reads only that key from `.env.local` or `.env` when it isn't set in the environment, so a local API run logs to Neon too. Delete or rename `.env.local` to go back to the CSV.
+#### Local development (dev branch, not production)
+
+Local runs must not write to the production branch by default. A `dev` branch already exists (`br-spring-violet-be5owez0`, created from `production`). To recreate it later:
+
+```text
+neon branches create --name dev --project-id cold-cake-39949424
+```
+
+Put the **pooled** dev-branch URL in `.env.local` (git-ignored) as `DEV_DATABASE_URL`, not `DATABASE_URL`. `neon init` writes `DATABASE_URL` and would point a laptop at production, so the API ignores a file-only `DATABASE_URL` unless you also set `ALLOW_PRODUCTION_DATABASE=1`.
+
+```text
+neon connection-string dev --pooled --project-id cold-cake-39949424
+```
+
+```text
+# .env.local
+DEV_DATABASE_URL=<pooled dev connection string>
+# optional, for local migrations / schema DDL against the dev branch:
+DATABASE_URL_UNPOOLED=<direct dev connection string>
+```
+
+A process-level `DATABASE_URL` (Render, GitHub Actions, or an explicit shell export) still wins. Unset `DEV_DATABASE_URL` and `DATABASE_URL` to go back to the CSV.
 
 ### 10. Keep the free instance awake
 
@@ -191,8 +234,12 @@ After this, GitHub Actions keeps R2 fresh, and Render picks up new releases with
 | `STANDINGS_PROVIDER`, `STANDINGS_TTL_SECONDS` | `espn`, `600` | `GET /standings` upstream and cache |
 | `LIVE_SCORES_PROVIDER`, `LIVE_SCORES_TTL_SECONDS` | `espn`, `120` | `GET /games/live` upstream and cache |
 | `LIVE_BOX_TTL_SECONDS`, `ESPN_TIMEOUT_SECONDS` | `45`, `10` | Live box-score cache and ESPN request timeout |
-| `DATABASE_URL` | unset (secret) | Postgres for the prediction log. Unset means `reports/prediction_log.csv` |
-| `PREDICTION_LOG_DB_CACHE_SECONDS` | `60` | How long the API caches the log it reads back for confidence calibration |
+| `DATABASE_URL` | unset (secret) | Pooled Neon URL for the prediction log (hostname contains `-pooler`). Unset means `reports/prediction_log.csv` unless local `DEV_DATABASE_URL` is set |
+| `DATABASE_URL_UNPOOLED` | unset (secret) | Direct (non-pooler) Neon URL used only for schema DDL. Falls back to `DATABASE_URL` |
+| `DEV_DATABASE_URL` | unset (`.env.local` only) | Pooled URL for the Neon `dev` branch. Used by local runs when process `DATABASE_URL` is unset |
+| `ALLOW_PRODUCTION_DATABASE` | unset | `1` lets a file-based `DATABASE_URL` (for example from `neon init`) be used locally. Leave unset so laptops do not write to production |
+| `DATABASE_POOL_MAX` | `2` | On-process Postgres pool size. Keep this small; Neon PgBouncer already multiplexes |
+| `PREDICTION_LOG_DB_CACHE_SECONDS` | `60` | How long the API caches the filtered log it reads back for confidence calibration |
 | `PORT` | set by Render | Listen port (falls back to 8000) |
 | `ADMIN_API_TOKEN` | unset (secret) | Unlocks diagnostics (`/health` details, `/features`, `/monitoring`, `/prediction-quality`, `/pipeline-status`, `/sample-features`) for callers sending `X-Admin-Token: <token>`, and exempts them from the predict rate limit. Set the same value in the Streamlit ops app secrets. On `SERVE_PROFILE=web` these routes return 404 without it |
 | `DIAGNOSTICS_PUBLIC` | unset | `1` reopens the diagnostics routes to everyone (not recommended in production) |
@@ -211,7 +258,7 @@ After this, GitHub Actions keeps R2 fresh, and Render picks up new releases with
 | `PIPELINE_PROFILE=full`, `PIPELINE_FORCE_RETRAIN=1` | Set in `model-retrain.yml` | Full ingest, feature build, retrain, promotion |
 | `PIPELINE_SKIP_HEAVY_TRAIN` | `skip_heavy_train` dispatch input | `1` skips the player model and automl challenger |
 | `REQUIRE_FRESH_GAMES` | `require_fresh_games` dispatch input (always on for cron) | Block publishing unless games came from `nba_api` or `espn_fallback` this run and the latest `GAME_DATE` is within 3 days |
-| `DATABASE_URL` | Repo secret (optional) | Quality reports grade the Postgres prediction log; empty falls back to the CSV |
+| `DATABASE_URL` | Repo secret (optional) | Pooled Neon URL; quality reports grade the Postgres prediction log. Empty falls back to the CSV |
 | `NBA_API_PROXY` | Repo secret (optional) | Residential proxy URL for stats.nba.com. Without it, blocked runs use the ESPN fallback |
 | `ESPN_INGEST_MAX_DAYS` | default `200` | Maximum days the ESPN fallback scans back from today |
 | `PROMOTION_MIN_IMPROVEMENT` | default `0.005` | How much the new champion's score must beat the incumbent's (lower is better) |
@@ -251,7 +298,7 @@ Without the token, `/health` on the web profile only returns `{"status": "ok"}` 
 - `last_sync_error` is `null`
 - `team_models_loaded` and `player_projection_model_loaded` are true
 - `pipeline_last_status` comes from the synced `pipeline_status_latest.json`
-- `prediction_log_backend` is `postgres` and `prediction_log_ready` is true (once `DATABASE_URL` is set)
+- `prediction_log_backend` is `postgres` and `prediction_log_ready` is true (once a database URL is set)
 
 If a sync fails, the API logs a warning, sets `last_sync_error`, and keeps serving the files it already has.
 
@@ -308,7 +355,7 @@ To test the R2 path locally, set the `R2_*` vars in the shell (the read-only tok
 
   A local publish skips the CI promotion gate, so check `models/champion_team_model_meta.json` (`promoted`, `score`) before publishing.
 - **Render free tier sleeps** after about 15 minutes idle. The keep-alive monitor in setup step 10 prevents this. A cold start can still happen after a deploy or a platform restart (container boot plus the R2 pull).
-- **Prediction log persistence needs `DATABASE_URL`.** With it set (setup step 9), predictions go to Postgres and survive restarts. Without it, the API falls back to `reports/prediction_log.csv` on the container filesystem, which is lost on every restart.
+- **Prediction log persistence needs a database URL.** With `DATABASE_URL` set to Neon's pooled string (setup step 9), predictions go to Postgres and survive restarts. Without it, the API falls back to `reports/prediction_log.csv` on the container filesystem, which is lost on every restart. Local runs should use `DEV_DATABASE_URL` against the Neon `dev` branch, not production.
 - **`models/registry/index.json` has Windows backslash paths** (for example `models/registry\\automl_challenger_...json`) in entries written on Windows. The registry is not published to R2, so CI retrains start from the git copy. On Linux runners, `model_promotion.py` can't find those paths, so it silently skips those candidates.
 - **Calibration is not re-run during retrain.** `tree_probability_calibration.json` comes from `scripts/calibrate_tree_temperature.py`, which is not a retrain step, so a newly published tree model ships with the previous temperature. Re-run it locally and publish models if needed.
 - **Streamlit ops still uses `API_URL`.** It is not wired into the R2 flow; point it at the Render URL.
@@ -329,7 +376,7 @@ On [share.streamlit.io](https://share.streamlit.io), set the main file to `strea
 | `scripts/r2_sync.py` | `publish` / `pull` / `status` / `releases` / `rollback` CLI |
 | `api/services/artifact_sync.py` | Startup sync and background loop in the API |
 | `api/main.py` | FastAPI app, lifespan, `/health` versions, `CORS_ORIGINS` |
-| `api/services/prediction_store.py` | Prediction log in Postgres (`DATABASE_URL`) or CSV |
+| `api/services/prediction_store.py` | Prediction log in Postgres (pooled `DATABASE_URL` / local `DEV_DATABASE_URL`) or CSV |
 | `scripts/migrate_prediction_log.py` | One-time CSV to Postgres import |
 | `scripts/espn_ingest.py` | ESPN box-score fallback for game and player logs |
 | `Dockerfile` | Slim API image (no torch / nba_api) |

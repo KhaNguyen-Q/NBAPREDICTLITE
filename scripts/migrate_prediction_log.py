@@ -4,6 +4,10 @@ Safe to re-run: rows whose (predicted_at_utc, game_id, model) already exist in t
 Use --truncate to empty the table first and import the CSV from scratch.
 
     DATABASE_URL=postgresql://... python scripts/migrate_prediction_log.py [--csv PATH] [--truncate]
+
+Prefer the direct (non-pooler) Neon URL for this script. If the app uses a pooled
+DATABASE_URL, set DATABASE_URL_UNPOOLED to the direct URL so schema setup and
+TRUNCATE run outside PgBouncer. Inserts are batched with executemany.
 """
 import argparse
 import os
