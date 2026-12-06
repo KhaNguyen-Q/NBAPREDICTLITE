@@ -35,6 +35,7 @@ from api.services.standings import get_standings
 from api.services.ttl_cache import CACHE
 from api.services import frame_cache
 from api.services import projection_math
+from api.services import roster_store
 from api.services.access import can_see_diagnostics, enforce_predict_rate_limit, require_diagnostics
 from api.services.frame_cache import read_csv_cached
 
@@ -690,16 +691,46 @@ def _normalize_team_minutes_budget(players, target_minutes=None, per_player_cap=
     return players
 
 
+def _roster_players_frame():
+    """Current rosters: roster_players (ESPN sync) when a database is configured, else players_raw.csv.
+
+    Returns (frame, source). frame has the players_raw.csv columns (PLAYER_ID = NBA person id).
+    """
+    db = roster_store.load_active_roster()
+    if db is not None:
+        return db['frame'].copy(), 'database'
+    if not os.path.exists(PLAYERS_RAW_PATH):
+        return pd.DataFrame(), 'missing'
+    return read_csv_cached(PLAYERS_RAW_PATH), 'csv'
+
+
+def _roster_freshness(team_ids) -> dict:
+    """roster_as_of_utc / staleness for a response. The CSV snapshot has no trustworthy date, so it is stale."""
+    db = roster_store.load_active_roster()
+    if db is None:
+        return {
+            'roster_source': 'csv_snapshot' if os.path.exists(PLAYERS_RAW_PATH) else 'missing',
+            'roster_as_of_utc': None,
+            'roster_age_days': None,
+            'roster_is_stale': True,
+            'roster_status': 'stale',
+        }
+    checked = db.get('checked_at_by_team') or {}
+    out = roster_store.freshness([checked.get(int(t)) for t in team_ids])
+    out['roster_source'] = 'database'
+    out['roster_status'] = 'stale' if out['roster_is_stale'] else 'fresh'
+    return out
+
+
 def _player_projection_for_team(team_id: int, team_row: pd.Series, game_date=None):
-    players_path = PLAYERS_RAW_PATH
-    if not os.path.exists(players_path):
+    players, roster_source = _roster_players_frame()
+    if roster_source == 'missing':
         return {
             'players': [],
-            'projection_method': 'unavailable: players_raw.csv not found',
+            'projection_method': 'unavailable: no roster source (roster_players table or players_raw.csv)',
             'projection_status': 'unavailable',
         }
 
-    players = read_csv_cached(players_path)
     if 'TEAM_ID' in players.columns:
         players['TEAM_ID'] = pd.to_numeric(players['TEAM_ID'], errors='coerce')
         players = players[players['TEAM_ID'] == int(team_id)].copy()
@@ -722,7 +753,15 @@ def _player_projection_for_team(team_id: int, team_row: pd.Series, game_date=Non
     injury_lookup_by_id = {}
     injury_lookup_by_name = {}
     if not injuries.empty and 'TEAM_ID' in injuries.columns and 'PLAYER_NAME' in injuries.columns:
-        injuries = injuries[injuries['TEAM_ID'] == team_id].copy()
+        # Join on the current roster, not the injury row's team: a traded player's injury row can
+        # still carry his old team.
+        roster_ids = set(pd.to_numeric(players.get('PLAYER_ID'), errors='coerce').dropna().astype(int).tolist())
+        roster_names = set(players['PLAYER_NAME_NORMALIZED'].tolist())
+        injury_ids = pd.to_numeric(injuries.get('PLAYER_ID'), errors='coerce')
+        injury_names = injuries['PLAYER_NAME'].astype(str).apply(_normalize_player_name)
+        injuries = injuries[
+            injury_ids.isin(roster_ids) | injury_names.isin(roster_names) | (injuries['TEAM_ID'] == team_id)
+        ].copy()
         injuries = injuries.sort_values('GAME_DATE')
         for _, row in injuries.iterrows():
             name_key = _normalize_player_name(str(row.get('PLAYER_NAME', '')))
@@ -1232,7 +1271,7 @@ def _apply_opponent_context(players, opponent_factors):
 def _model_based_player_projection(team_id: int, game_date=None, opponent_team_id: Optional[int] = None):
     if not isinstance(player_projection_artifact, dict):
         return None
-    if not os.path.exists(PLAYERS_RAW_PATH) or not os.path.exists(PLAYER_LOGS_PATH):
+    if not os.path.exists(PLAYER_LOGS_PATH):
         return None
 
     model = player_projection_artifact.get('model')
@@ -1243,7 +1282,7 @@ def _model_based_player_projection(team_id: int, game_date=None, opponent_team_i
     if (model is None and (minutes_model is None or rate_model is None)) or not feature_columns:
         return None
 
-    players = read_csv_cached(PLAYERS_RAW_PATH)
+    players, _roster_source = _roster_players_frame()
     if players.empty or 'TEAM_ID' not in players.columns:
         return None
     players['TEAM_ID'] = pd.to_numeric(players['TEAM_ID'], errors='coerce')
@@ -2517,6 +2556,7 @@ def predict_team(request: TeamPredictionRequest):
             'feature_as_of_date': max(str(home_row.get('GAME_DATE', '')), str(away_row.get('GAME_DATE', ''))),
             'source': 'upcoming_schedule',
         },
+        'roster': _roster_freshness([request.home_team_id, request.away_team_id]),
         'probability_report': probability_report,
         'explainability': {
             'home': explain_home,
@@ -2547,6 +2587,9 @@ def predict_team(request: TeamPredictionRequest):
             'alerts': _data_quality_alerts(availability_status, monitoring_payload, schedule_source),
         },
     }
+
+    response['roster_as_of_utc'] = response['roster']['roster_as_of_utc']
+    response['roster_status'] = response['roster']['roster_status']
 
     home_name = response["game"].get("home_team_name", "")
     away_name = response["game"].get("away_team_name", "")

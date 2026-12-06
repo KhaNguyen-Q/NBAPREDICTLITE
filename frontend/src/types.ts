@@ -251,6 +251,16 @@ export interface TeamPredictionResponse {
    * degraded (a projected team stat line failed consistency checks). Absent on older APIs.
    */
   projection_status?: 'ready' | 'pending' | 'error' | 'degraded'
+  /** Roster freshness: database = monthly ESPN sync; csv_snapshot = bundled file of unknown age. */
+  roster?: {
+    roster_source?: 'database' | 'csv_snapshot' | 'missing'
+    roster_as_of_utc?: string | null
+    roster_age_days?: number | null
+    roster_is_stale?: boolean
+    roster_status?: 'fresh' | 'stale'
+  }
+  roster_as_of_utc?: string | null
+  roster_status?: 'fresh' | 'stale'
   /** Projected score split; the margin follows the win probability by construction. */
   projection_summary?: {
     home_points?: number

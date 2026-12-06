@@ -938,6 +938,13 @@ export default function GameDetail() {
                 />
                 ) : null}
               </div>
+              {projectionState === 'ready' && result?.roster_status === 'stale' ? (
+                <p className="status" role="note">
+                  {result.roster_as_of_utc
+                    ? `Rosters were last checked ${result.roster_as_of_utc.slice(0, 10)}, so recent trades or signings may be missing.`
+                    : 'Rosters come from an older snapshot, so recent trades or signings may be missing.'}
+                </p>
+              ) : null}
               {projectionState === 'loading' || projectionState === 'idle' ? (
                 <p className="status" role="status" aria-live="polite">
                   Loading player projections…
