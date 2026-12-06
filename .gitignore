@@ -44,4 +44,3 @@ render.yaml
 docker-compose.yml
 Dockerfile
 
-*tests/*
