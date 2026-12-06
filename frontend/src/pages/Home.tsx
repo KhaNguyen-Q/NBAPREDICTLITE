@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { defaultModel, fetchLiveGames, fetchUpcomingGames } from '../api'
 import AppShell from '../components/AppShell'
 import LatestNewsWidget from '../components/LatestNewsWidget'
@@ -11,6 +11,7 @@ import TeamLogo from '../components/TeamLogo'
 import TickScore from '../components/TickScore'
 import TopPredictionsWidget from '../components/TopPredictionsWidget'
 import { useDeferredSection } from '../hooks/useDeferredSection'
+import { useDocumentMeta } from '../hooks/useDocumentMeta'
 import { withMinDuration } from '../lib/minDuration'
 import { displayTeamName, getTeamMeta } from '../teams'
 import type { LiveGame, ModelChoice, UpcomingGame } from '../types'
@@ -38,15 +39,46 @@ function formatShortDate(iso: string) {
   return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
 }
 
-function isToday(iso: string) {
-  const d = new Date(`${iso}T12:00:00`)
-  if (Number.isNaN(d.getTime())) return false
-  const now = new Date()
-  return (
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate()
-  )
+/** YYYY-MM-DD in the viewer's time zone. */
+function localDayKey(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+/**
+ * The viewer's calendar day for a game. ESPN schedule rows carry the UTC date of tip-off,
+ * so a 7:30 PM ET game is dated tomorrow; prefer the tip-off timestamp (from the schedule or
+ * the live scoreboard) converted to local time, and fall back to the stored date.
+ */
+function gameDay(game: UpcomingGame, live?: LiveGame | null): string {
+  for (const iso of [game.start_time, live?.start_time]) {
+    if (!iso) continue
+    const d = new Date(iso)
+    if (!Number.isNaN(d.getTime())) return localDayKey(d)
+  }
+  return game.game_date
+}
+
+function isToday(day: string) {
+  return day === localDayKey(new Date())
+}
+
+/** Darken a team colour ~12% and pick the text colour with the higher contrast (WCAG 4.5:1). */
+function scoreHalfStyle(hex: string): { background: string; color: string } {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
+  if (!m) return { background: hex, color: '#fff' }
+  const rgb = [0, 2, 4].map((i) => Math.round(parseInt(m[1].slice(i, i + 2), 16) * 0.88))
+  const lum = (c: number) => {
+    const v = c / 255
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+  }
+  const l = 0.2126 * lum(rgb[0]) + 0.7152 * lum(rgb[1]) + 0.0722 * lum(rgb[2])
+  const onWhite = 1.05 / (l + 0.05)
+  const onInk = (l + 0.05) / (0.0068 + 0.05) // #0f1419
+  return {
+    background: `rgb(${rgb.join(', ')})`,
+    color: onWhite >= onInk ? '#fff' : '#0f1419',
+  }
 }
 
 function liveStatusLabel(game: LiveGame): string {
@@ -73,11 +105,12 @@ function ScoreMiniCard({
   const home = getTeamMeta(live?.home_team_abbr || game.home_team_abbr || game.home_team_id)
   const status = String(live?.status || '').toLowerCase()
   const showScores = status === 'live' || status === 'final'
-  const footLabel = live ? liveStatusLabel(live) : isToday(game.game_date) ? 'Today' : formatShortDate(game.game_date)
+  const day = gameDay(game, live)
+  const footLabel = live ? liveStatusLabel(live) : isToday(day) ? 'Today' : formatShortDate(day)
 
   return (
     <Link className="score-card" to={gameLink(game, model)}>
-      <div className="score-half" style={{ background: away.primary }}>
+      <div className="score-half" style={scoreHalfStyle(away.primary)}>
         <span className="score-team">
           <TeamLogo abbr={away.abbr} teamId={away.teamId} size="sm" />
           <span>{away.abbr}</span>
@@ -90,7 +123,7 @@ function ScoreMiniCard({
           </span>
         )}
       </div>
-      <div className="score-half" style={{ background: home.primary }}>
+      <div className="score-half" style={scoreHalfStyle(home.primary)}>
         <span className="score-team">
           <TeamLogo abbr={home.abbr} teamId={home.teamId} size="sm" />
           <span>{home.abbr}</span>
@@ -104,7 +137,7 @@ function ScoreMiniCard({
         )}
       </div>
       <div className="score-foot">
-        <span className={status === 'live' ? 'live-dot' : status === 'final' ? 'sched-dot' : isToday(game.game_date) ? 'live-dot' : 'sched-dot'}>
+        <span className={status === 'live' ? 'live-dot' : status === 'final' ? 'sched-dot' : isToday(day) ? 'live-dot' : 'sched-dot'}>
           {footLabel}
         </span>
         <span className="league">NBA</span>
@@ -128,14 +161,14 @@ function LiveScoreCard({ game, model }: { game: LiveGame; model: ModelChoice }) 
 
   return (
     <Link className="score-card" to={to}>
-      <div className="score-half" style={{ background: away.primary }}>
+      <div className="score-half" style={scoreHalfStyle(away.primary)}>
         <span className="score-team">
           <TeamLogo abbr={away.abbr} teamId={away.teamId} size="sm" />
           <span>{away.abbr}</span>
         </span>
         {showScores ? <TickScore value={game.away_score} /> : <span className="score-num" aria-hidden>·</span>}
       </div>
-      <div className="score-half" style={{ background: home.primary }}>
+      <div className="score-half" style={scoreHalfStyle(home.primary)}>
         <span className="score-team">
           <TeamLogo abbr={home.abbr} teamId={home.teamId} size="sm" />
           <span>{home.abbr}</span>
@@ -162,7 +195,8 @@ function GameRow({
   const away = getTeamMeta(live?.away_team_abbr || game.away_team_abbr || game.away_team_id)
   const home = getTeamMeta(live?.home_team_abbr || game.home_team_abbr || game.home_team_id)
   const status = String(live?.status || '').toLowerCase()
-  const today = isToday(game.game_date)
+  const day = gameDay(game, live)
+  const today = isToday(day)
   const showScores = status === 'live' || status === 'final'
 
   return (
@@ -171,18 +205,18 @@ function GameRow({
         <div className="live-teams">
           <div className="live-team">
             <TeamLogo abbr={away.abbr} teamId={away.teamId} size="sm" />
-            <span>{displayTeamName(away)}</span>
+            <span title={displayTeamName(away)}>{displayTeamName(away)}</span>
             {showScores && <TickScore value={live?.away_score} className="live-score-num" />}
           </div>
           <div className="live-team">
             <TeamLogo abbr={home.abbr} teamId={home.teamId} size="sm" />
-            <span>{displayTeamName(home)}</span>
+            <span title={displayTeamName(home)}>{displayTeamName(home)}</span>
             {showScores && <TickScore value={live?.home_score} className="live-score-num" />}
           </div>
         </div>
         <div className="live-meta">
           <span className={status === 'live' ? 'live-clock' : today ? 'live-clock' : 'sched-clock'}>
-            {live ? liveStatusLabel(live) : today ? 'Today' : formatShortDate(game.game_date)}
+            {live ? liveStatusLabel(live) : today ? 'Today' : formatShortDate(day)}
           </span>
           <span className="live-scores">
             <span className="predict-cta">Predict</span>
@@ -218,20 +252,42 @@ function findLive(game: UpcomingGame, liveMap: Map<string, LiveGame>): LiveGame 
 }
 
 export default function Home() {
+  useDocumentMeta({ title: 'NBA predictions', path: '/' })
   const [games, setGames] = useState<UpcomingGame[]>([])
   const [liveGames, setLiveGames] = useState<LiveGame[]>([])
   const [error, setError] = useState<string | null>(null)
   const [gamesFetched, setGamesFetched] = useState(false)
   const [liveFetched, setLiveFetched] = useState(false)
   const [model, setModel] = useState<ModelChoice>(defaultModel())
-  const [subNav, setSubNav] = useState<SubNav>('schedule')
-  const [query, setQuery] = useState('')
+  // View and search live in the URL so a filtered slate can be shared and survives refresh.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const subNav: SubNav = searchParams.get('view') === 'today' ? 'today' : 'schedule'
+  const query = searchParams.get('q') ?? ''
+  const updateParam = useCallback(
+    (key: string, value: string | null) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          if (value) next.set(key, value)
+          else next.delete(key)
+          return next
+        },
+        { replace: true },
+      )
+    },
+    [setSearchParams],
+  )
+  const setSubNav = (next: SubNav) => updateParam('view', next === 'today' ? 'today' : null)
+  const setQuery = (next: string) => updateParam('q', next || null)
+  const [loadAttempt, setLoadAttempt] = useState(0)
 
   const showGames = useDeferredSection(gamesFetched)
   const showStrip = useDeferredSection(gamesFetched || liveFetched)
 
   useEffect(() => {
     let cancelled = false
+    setGamesFetched(false)
+    setError(null)
     withMinDuration(fetchUpcomingGames(100))
       .then((payload) => {
         if (!cancelled) {
@@ -251,7 +307,7 @@ export default function Home() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [loadAttempt])
 
   useEffect(() => {
     let cancelled = false
@@ -309,7 +365,7 @@ export default function Home() {
   const filtered = useMemo(() => {
     let list = games
     if (subNav === 'today') {
-      list = list.filter((g) => isToday(g.game_date))
+      list = list.filter((g) => isToday(gameDay(g, findLive(g, liveMap))))
     }
     const q = query.trim().toLowerCase()
     if (q) {
@@ -321,9 +377,12 @@ export default function Home() {
       })
     }
     return list
-  }, [games, subNav, query])
+  }, [games, subNav, query, liveMap])
 
-  const todayCount = useMemo(() => games.filter((g) => isToday(g.game_date)).length, [games])
+  const todayCount = useMemo(
+    () => games.filter((g) => isToday(gameDay(g, findLive(g, liveMap)))).length,
+    [games, liveMap],
+  )
   const stripGames = useMemo(() => filtered.slice(0, 12), [filtered])
   const liveOnly = useMemo(
     () => liveGames.filter((g) => String(g.status).toLowerCase() === 'live'),
@@ -340,6 +399,8 @@ export default function Home() {
         <label className="field">
           <span>Default for predictions</span>
           <select
+            id="slate-model-select"
+            name="model"
             value={model}
             onChange={(e) => setModel(e.target.value as ModelChoice)}
           >
@@ -379,6 +440,8 @@ export default function Home() {
           <div className="pill-nav" role="tablist" aria-label="NBA views">
             <button
               type="button"
+              role="tab"
+              aria-selected={subNav === 'schedule'}
               className={subNav === 'schedule' ? 'pill active' : 'pill'}
               onClick={() => setSubNav('schedule')}
             >
@@ -386,6 +449,8 @@ export default function Home() {
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={subNav === 'today'}
               className={subNav === 'today' ? 'pill active' : 'pill'}
               onClick={() => setSubNav('today')}
             >
@@ -436,12 +501,31 @@ export default function Home() {
             </div>
 
             {error && (
-              <p className="status error">
-                Could not reach the API ({error}). Start FastAPI on port 8000 and confirm CORS_ORIGINS.
-              </p>
+              <div className="status error status-with-action" role="alert">
+                <p>
+                  Could not load the schedule. The prediction server may be waking up, which can
+                  take up to a minute. ({error})
+                </p>
+                <button type="button" className="ghost-btn" onClick={() => setLoadAttempt((n) => n + 1)}>
+                  Retry
+                </button>
+              </div>
             )}
             {!error && filtered.length === 0 && (
-              <p className="status">No games match this view.</p>
+              <div className="status status-with-action">
+                <p>
+                  {query
+                    ? `No games match “${query}”.`
+                    : subNav === 'today'
+                      ? 'No games tip off today.'
+                      : 'No games match this view.'}
+                </p>
+                {query ? (
+                  <button type="button" className="ghost-btn" onClick={() => setQuery('')}>
+                    Clear search
+                  </button>
+                ) : null}
+              </div>
             )}
 
             <ul className="live-list">

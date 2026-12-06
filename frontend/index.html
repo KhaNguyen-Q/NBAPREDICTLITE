@@ -4,16 +4,29 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Court Line — NBA prediction slate with win probabilities, players, and explainability." />
     <title>Court Line · NBA</title>
-    <script>
-      try {
-        var t = localStorage.getItem('theme');
-        if (t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-          document.documentElement.classList.add('dark');
-        }
-      } catch (e) {}
-    </script>
+    <meta name="description" content="Court Line — NBA prediction slate with win probabilities, players, and explainability." />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Court Line" />
+    <meta property="og:title" content="Court Line · NBA predictions" />
+    <meta property="og:description" content="NBA prediction slate with win probabilities, player projections, and explainability." />
+    <meta property="og:url" content="https://nbapredictlite.vercel.app/" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Court Line · NBA predictions" />
+    <meta name="twitter:description" content="NBA prediction slate with win probabilities, player projections, and explainability." />
+    <link rel="canonical" href="https://nbapredictlite.vercel.app/" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <!-- Font: preconnect + a direct stylesheet link, fetched in parallel with the app CSS
+         (was a CSS @import, which chained a second blocking request behind it). -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+    />
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="root"></div>

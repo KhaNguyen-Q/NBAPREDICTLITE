@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import {
   DEFAULT_TIMEOUT_MS,
@@ -24,6 +24,7 @@ import {
   resolveBoxScoreColumns,
 } from '../lib/boxScore'
 import { useDeferredSection } from '../hooks/useDeferredSection'
+import { useDocumentMeta } from '../hooks/useDocumentMeta'
 import { humanizeImpact, humanizeKey } from '../lib/labels'
 import { withMinDuration } from '../lib/minDuration'
 import { displayTeamName, getTeamMeta } from '../teams'
@@ -49,6 +50,28 @@ type ProjectionState = 'idle' | 'loading' | 'ready' | 'pending' | 'error'
 
 function errorMessage(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback
+}
+
+/** Keep projections/explainability/headlines from the previous model while a slim refetch lands. */
+function retainHeavyPredictionFields(
+  prev: TeamPredictionResponse | null,
+  next: TeamPredictionResponse,
+): TeamPredictionResponse {
+  if (!prev) return next
+  const headlines = next.advisory?.recent_headlines
+  return {
+    ...next,
+    projected_player_performance:
+      next.projected_player_performance ?? prev.projected_player_performance,
+    explainability: next.explainability ?? prev.explainability,
+    advisory: next.advisory
+      ? {
+          ...next.advisory,
+          recent_headlines:
+            headlines && headlines.length ? headlines : prev.advisory?.recent_headlines,
+        }
+      : prev.advisory,
+  }
 }
 
 /** Safe React text: never render raw objects (fixes white-screen on nested advisory fields). */
@@ -429,6 +452,15 @@ export default function GameDetail() {
   const [explainOpen, setExplainOpen] = useState(false)
   const [projTab, setProjTab] = useState<'away' | 'home' | 'h2h'>('away')
   const [liveTab, setLiveTab] = useState<'away' | 'home' | 'h2h'>('away')
+  // True while a same-game refetch (model switch) is in flight; previous content stays visible.
+  const [refreshing, setRefreshing] = useState(false)
+  const displayedGameRef = useRef<string | null>(null)
+  const refreshingRef = useRef(false)
+
+  const markRefreshing = (next: boolean) => {
+    refreshingRef.current = next
+    setRefreshing(next)
+  }
 
   const validIds = Number.isFinite(homeId) && Number.isFinite(awayId) && homeId > 0 && awayId > 0
   const closeAdvanced = useCallback(() => setAdvancedOpen(false), [])
@@ -441,6 +473,8 @@ export default function GameDetail() {
   // player projections or headlines. Every request has a timeout, so this always settles.
   useEffect(() => {
     if (!validIds || !gameId) {
+      displayedGameRef.current = null
+      markRefreshing(false)
       setDetailFetched(true)
       setError('Missing game or team ids in the URL.')
       return
@@ -449,12 +483,17 @@ export default function GameDetail() {
     let cancelled = false
     const controller = new AbortController()
     const { signal } = controller
-    setDetailFetched(false)
-    setResult(null)
-    setLiveBox(null)
+    const gameKey = `${gameId}|${homeId}|${awayId}`
+    const keepContent = displayedGameRef.current === gameKey
+    markRefreshing(keepContent)
+    if (!keepContent) {
+      setDetailFetched(false)
+      setResult(null)
+      setLiveBox(null)
+      setProjectionState('idle')
+    }
     setError(null)
     setBaseLoadedFor(null)
-    setProjectionState('idle')
     setProjectionError(null)
     setProjectionAttempt(0)
 
@@ -485,7 +524,11 @@ export default function GameDetail() {
             console.warn(err)
           }
         }
-        if (!cancelled) setDetailFetched(true)
+        if (!cancelled) {
+          displayedGameRef.current = gameKey
+          markRefreshing(false)
+          setDetailFetched(true)
+        }
         return
       }
 
@@ -505,13 +548,15 @@ export default function GameDetail() {
           ),
         )
         if (cancelled) return
-        setResult(payload)
+        setResult((prev) => (keepContent ? retainHeavyPredictionFields(prev, payload) : payload))
         setError(null)
         setBaseLoadedFor(requestKey)
+        displayedGameRef.current = gameKey
       } catch (err) {
         if (cancelled || isAbortError(err)) return
-        setResult(null)
+        if (!keepContent) setResult(null)
         setError(errorMessage(err, 'Prediction failed'))
+        markRefreshing(false)
       } finally {
         if (!cancelled) setDetailFetched(true)
       }
@@ -530,7 +575,8 @@ export default function GameDetail() {
     let cancelled = false
     const controller = new AbortController()
     let retryTimer: number | undefined
-    setProjectionState('loading')
+    // Keep previously ready projections on screen during a same-game model switch.
+    if (!refreshingRef.current) setProjectionState('loading')
     setProjectionError(null)
 
     predictTeam(
@@ -547,6 +593,7 @@ export default function GameDetail() {
       .then((payload) => {
         if (cancelled) return
         setResult(payload)
+        markRefreshing(false)
         if (payload.projection_status === 'pending') {
           setProjectionState('pending')
           if (projectionAttempt < PROJECTION_AUTO_RETRIES) {
@@ -564,6 +611,7 @@ export default function GameDetail() {
       })
       .catch((err) => {
         if (cancelled || isAbortError(err)) return
+        markRefreshing(false)
         setProjectionState('error')
         setProjectionError(errorMessage(err, 'Player projections failed to load.'))
       })
@@ -636,6 +684,8 @@ export default function GameDetail() {
         <label className="field">
           <span>Prediction model</span>
           <select
+            id="model-select"
+            name="model"
             value={model}
             onChange={(e) => onModelChange(e.target.value as ModelChoice)}
             disabled={showingLiveBox}
@@ -651,10 +701,16 @@ export default function GameDetail() {
           </p>
         )}
         <p className="rail-meta">
-          ID {gameId}
-          {game?.feature_as_of_date ? ` · features ${game.feature_as_of_date}` : ''}
+          Applies to this game. The slate's model picker only sets the starting choice.
         </p>
-        <p className="rail-meta">API {getApiBaseUrl()}</p>
+        {game?.feature_as_of_date ? (
+          <p className="rail-meta">Team form as of {game.feature_as_of_date}</p>
+        ) : null}
+        {import.meta.env.DEV ? (
+          <p className="rail-meta">
+            Debug · ID {gameId} · API {getApiBaseUrl()}
+          </p>
+        ) : null}
       </div>
       <LatestNewsWidget />
     </>
@@ -662,6 +718,10 @@ export default function GameDetail() {
 
   const awayName = game?.away_team_name || liveGame?.away?.name || displayTeamName(away)
   const homeName = game?.home_team_name || liveGame?.home?.name || displayTeamName(home)
+  useDocumentMeta({
+    title: `${away.abbr} @ ${home.abbr} prediction`,
+    description: `Win probability, player projections and explainability for ${awayName} at ${homeName}.`,
+  })
   const headerDate =
     game?.game_date ||
     liveGame?.game_date ||
@@ -679,6 +739,12 @@ export default function GameDetail() {
           <DetailFeedSkeleton />
         ) : (
           <>
+        {refreshing ? (
+          <p className="status" role="status" aria-live="polite">
+            Updating prediction…
+          </p>
+        ) : null}
+        <div className={refreshing ? 'detail-refreshing-body' : undefined} aria-busy={refreshing}>
         <Reveal as="header" className="match-header">
           <p className="eyebrow">{headerDate}</p>
           <div className="match-teams">
@@ -704,10 +770,7 @@ export default function GameDetail() {
               </div>
             </div>
           </div>
-          <p className="lede">
-            Game {gameId}
-            {liveGame?.status_detail ? ` · ${liveGame.status_detail}` : ''}
-          </p>
+          {liveGame?.status_detail ? <p className="lede">{liveGame.status_detail}</p> : null}
         </Reveal>
 
         {error && (
@@ -967,6 +1030,7 @@ export default function GameDetail() {
             </Sheet>
           </>
         )}
+        </div>
           </>
         )}
       </div>

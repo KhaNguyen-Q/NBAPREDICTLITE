@@ -1,5 +1,4 @@
 import { Link, useLocation } from 'react-router-dom'
-import { getApiBaseUrl } from '../api'
 import { AnimatedThemeToggler } from './ui/animated-theme-toggler'
 import LatestNewsWidget from './LatestNewsWidget'
 import SiteFooter from './SiteFooter'
@@ -17,10 +16,16 @@ export default function AppShell({
 
   return (
     <div className="app-frame">
+      <a className="skip-link" href="#main-content">
+        Skip to main content
+      </a>
+      <a className="skip-link" href="#prediction-context">
+        Skip to sidebar
+      </a>
       <div className="x-shell">
         <aside className="x-nav" aria-label="Primary">
           <div className="x-nav-top">
-            <Link to="/" className="x-brand" aria-label="Court Line home">
+            <Link to="/" className="x-brand">
               <span className="x-brand-mark" aria-hidden>
                 CL
               </span>
@@ -34,15 +39,7 @@ export default function AppShell({
               </span>
               Slate
             </Link>
-            <p className="nav-hint" title="Open any game row on the slate to run a prediction">
-              <span className="nav-ico" aria-hidden>
-                ◈
-              </span>
-              <span>
-                Predict
-                <span className="nav-hint-sub">via slate</span>
-              </span>
-            </p>
+            <p className="nav-caption">Pick any game on the slate to see its prediction.</p>
           </nav>
           <div className="x-nav-standings">
             <StandingsWidget />
@@ -50,14 +47,14 @@ export default function AppShell({
           <p className="x-nav-foot">NBA predictions · FastAPI</p>
         </aside>
 
-        <main className="x-main">
+        <main className="x-main" id="main-content" tabIndex={-1}>
           <header className="shell-header">
             <AnimatedThemeToggler className="shell-theme-toggle" />
           </header>
           {children}
         </main>
 
-        <aside className="x-rail" aria-label="Prediction context">
+        <aside className="x-rail" id="prediction-context" aria-label="Prediction context" tabIndex={-1}>
           {rightRail ?? (
             <>
               <LatestNewsWidget />
@@ -66,7 +63,6 @@ export default function AppShell({
                 <p>
                   Win probabilities, player tables, and explainability from the shared prediction API.
                 </p>
-                <p className="rail-meta">API {getApiBaseUrl()}</p>
               </div>
             </>
           )}

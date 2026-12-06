@@ -188,14 +188,22 @@ def check_future_games(root: Path = REPO_ROOT, today: str | None = None) -> tupl
 
 
 def build_upcoming_snapshot(root: Path = REPO_ROOT, data_version: str | None = None) -> dict:
-    """Same game shape as the API's /upcoming-games; the frontend drops past dates and applies its limit."""
+    """Same game shape as the API's /upcoming-games (incl. start_time); the frontend drops past dates and applies its limit."""
     import csv
 
     path = Path(root) / "data" / "raw" / "upcoming_games.csv"
     games = []
     with path.open("r", encoding="utf-8", newline="") as fh:
         for row in csv.DictReader(fh):
-            game_date = str(row.get("GAME_DATE") or "").strip()[:10]
+            raw_date = str(row.get("GAME_DATE") or "").strip()
+            game_date = raw_date[:10]
+            # ESPN rows carry the UTC tip-off time ("2026-12-06 00:30:00"); keep it so clients can
+            # bucket games by the viewer's local day. Date-only rows have no start_time.
+            raw_time = raw_date[11:19] if len(raw_date) >= 16 else ""
+            start_time = (
+                f"{game_date}T{raw_time if len(raw_time) == 8 else raw_time[:5] + ':00'}Z"
+                if raw_time and not raw_time.startswith("00:00") else None
+            )
             try:
                 home_id = int(float(row["HOME_TEAM_ID"]))
                 away_id = int(float(row["AWAY_TEAM_ID"]))
@@ -210,6 +218,7 @@ def build_upcoming_snapshot(root: Path = REPO_ROOT, data_version: str | None = N
             games.append({
                 "game_id": game_id,
                 "game_date": game_date,
+                "start_time": start_time,
                 "home_team_id": home_id,
                 "away_team_id": away_id,
                 "home_team_abbr": (row.get("HOME_TEAM_ABBR") or "").strip() or None,

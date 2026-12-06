@@ -2,7 +2,10 @@ export type ModelChoice = 'baseline' | 'tree' | 'champion'
 
 export interface UpcomingGame {
   game_id: string
+  /** Schedule date as stored upstream. ESPN rows use the UTC date of tip-off. */
   game_date: string
+  /** Tip-off as an ISO UTC timestamp when the schedule has one (preferred for "today"). */
+  start_time?: string | null
   home_team_id: number
   away_team_id: number
   home_team_abbr?: string | null

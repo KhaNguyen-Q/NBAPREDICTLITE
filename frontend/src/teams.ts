@@ -80,13 +80,17 @@ export function getTeamMeta(
   }
 }
 
-/** Prefer ESPN PNG (reliable in browsers), then NBA CDN SVG by team id. */
-export function teamLogoUrls(meta: TeamMeta): string[] {
+/**
+ * Prefer an ESPN PNG resized by its combiner to 2x the rendered size (~5 KB instead of the
+ * ~45 KB 500 px original), then the original, then NBA CDN SVG by team id.
+ */
+export function teamLogoUrls(meta: TeamMeta, displayPx = 48): string[] {
   const urls: string[] = []
   if (meta.abbr && meta.abbr !== 'NBA') {
     const lower = meta.abbr.toLowerCase()
+    const px = Math.min(500, Math.max(32, Math.round(displayPx * 2)))
+    urls.push(`https://a.espncdn.com/combiner/i?img=/i/teamlogos/nba/500/${lower}.png&h=${px}&w=${px}`)
     urls.push(`https://a.espncdn.com/i/teamlogos/nba/500/${lower}.png`)
-    urls.push(`https://a.espncdn.com/combiner/i?img=/i/teamlogos/nba/500/${lower}.png&h=100&w=100`)
   }
   if (meta.teamId > 0) {
     urls.push(`https://cdn.nba.com/logos/nba/${meta.teamId}/primary/L/logo.svg`)

@@ -17,7 +17,7 @@ import joblib
 import numpy as np
 import pandas as pd
 import requests
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 try:
@@ -34,9 +34,28 @@ from api.services.player_photos import attach_photo_url, resolve_player_photo
 from api.services.standings import get_standings
 from api.services.ttl_cache import CACHE
 from api.services import frame_cache
+from api.services.access import can_see_diagnostics, enforce_predict_rate_limit, require_diagnostics
 from api.services.frame_cache import read_csv_cached
 
-app = FastAPI(title='NBA Prediction API', version='0.1.0')
+def _api_docs_enabled() -> bool:
+    # Swagger / ReDoc / OpenAPI are off on the web serving profile (Render) unless
+    # API_DOCS_ENABLED=1; local runs keep them.
+    flag = os.environ.get("API_DOCS_ENABLED", "").strip().lower()
+    if flag in {"1", "true", "yes"}:
+        return True
+    if flag in {"0", "false", "no"}:
+        return False
+    return os.environ.get("SERVE_PROFILE", "full").strip().lower() != "web"
+
+
+_DOCS_ENABLED = _api_docs_enabled()
+app = FastAPI(
+    title='NBA Prediction API',
+    version='0.1.0',
+    docs_url='/docs' if _DOCS_ENABLED else None,
+    redoc_url='/redoc' if _DOCS_ENABLED else None,
+    openapi_url='/openapi.json' if _DOCS_ENABLED else None,
+)
 
 _DEFAULT_CORS_ORIGINS = (
     "http://localhost:5173,"
@@ -447,13 +466,29 @@ def _load_inference_features_df():
     return inf
 
 
+def _utc_iso_or_none(ts) -> Optional[str]:
+    """ISO-8601 UTC for a tip-off timestamp; None for date-only (midnight) values."""
+    if ts is None or pd.isna(ts):
+        return None
+    ts = pd.Timestamp(ts)
+    if ts.tzinfo is not None:
+        ts = ts.tz_convert('UTC').tz_localize(None)
+    if ts.hour == 0 and ts.minute == 0 and ts.second == 0:
+        return None
+    return ts.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
 def _upcoming_games_payload(limit=50):
     upcoming = _load_upcoming_games_df().sort_values('GAME_DATE').head(limit)
     items = []
     for _, row in upcoming.iterrows():
+        tip = pd.to_datetime(row['GAME_DATE'], errors='coerce')
         items.append({
             'game_id': str(row['GAME_ID']),
-            'game_date': str(pd.to_datetime(row['GAME_DATE'], errors='coerce').date()),
+            'game_date': str(tip.date()),
+            # ESPN schedule rows store the UTC tip-off time; date-only rows (NBA CDN) have none.
+            # Clients use this to decide "today" in the viewer's zone.
+            'start_time': _utc_iso_or_none(tip),
             'home_team_id': int(row['HOME_TEAM_ID']),
             'away_team_id': int(row['AWAY_TEAM_ID']),
             'home_team_abbr': row.get('HOME_TEAM_ABBR'),
@@ -2159,29 +2194,16 @@ app.router.lifespan_context = _lifespan
 def root():
     return {
         'service': app.title,
-        'version': app.version,
         'status': 'ok',
-        'routes': [
-            '/health',
-            '/sample-features',
-            '/features',
-            '/monitoring',
-            '/prediction-quality',
-            '/pipeline-status',
-            '/upcoming-games',
-            '/games/live',
-            '/standings',
-            '/players/{player_id}/photo',
-            '/predict',
-            '/predict/sample',
-            '/predict/team',
-            '/docs',
-        ],
     }
 
 
 @app.get('/health')
-def health():
+def health(request: Request):
+    # Public callers (uptime monitors, the web client's warm-up ping) only need liveness.
+    # Versions, sync errors and storage details need the admin token on the web profile.
+    if not can_see_diagnostics(request):
+        return {'status': 'ok'}
     pipeline = _load_pipeline_status()
     return {
         'status': 'ok',
@@ -2203,18 +2225,19 @@ def health():
     }
 
 
-@app.get('/sample-features')
+@app.get('/sample-features', dependencies=[Depends(require_diagnostics)])
 def sample_features():
     if not os.path.exists(PROCESSED_DATA_PATH):
         raise HTTPException(status_code=404, detail='Processed dataset not found')
-    df = pd.read_csv(PROCESSED_DATA_PATH)
+    df = read_csv_cached(PROCESSED_DATA_PATH, nrows=1)
     if df.empty:
         raise HTTPException(status_code=404, detail='Processed dataset is empty')
-    sample = df.head(1).to_dict(orient='records')[0]
-    return {'sample': sample}
+    # Empty CSV cells are NaN, which JSON cannot encode (this was the 500). Send them as null.
+    row = df.astype(object).where(pd.notna(df), None).iloc[0].to_dict()
+    return {'sample': row}
 
 
-@app.get('/features')
+@app.get('/features', dependencies=[Depends(require_diagnostics)])
 def features():
     baseline_features = _model_feature_names(baseline_model)
     tree_features = _model_feature_names(tree_model)
@@ -2247,17 +2270,17 @@ def features():
     }
 
 
-@app.get('/monitoring')
+@app.get('/monitoring', dependencies=[Depends(require_diagnostics)])
 def monitoring():
     return _load_monitoring_report()
 
 
-@app.get('/prediction-quality')
+@app.get('/prediction-quality', dependencies=[Depends(require_diagnostics)])
 def prediction_quality():
     return _load_prediction_quality_report()
 
 
-@app.get('/pipeline-status')
+@app.get('/pipeline-status', dependencies=[Depends(require_diagnostics)])
 def pipeline_status():
     return _load_pipeline_status()
 
@@ -2313,7 +2336,7 @@ def player_photo(player_id: int):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.post('/predict')
+@app.post('/predict', dependencies=[Depends(enforce_predict_rate_limit)])
 def predict(request: PredictionRequest):
     raise HTTPException(
         status_code=410,
@@ -2321,7 +2344,7 @@ def predict(request: PredictionRequest):
     )
 
 
-@app.get('/predict/sample')
+@app.get('/predict/sample', dependencies=[Depends(enforce_predict_rate_limit)])
 def predict_sample(model: Optional[str] = None):
     upcoming = _load_upcoming_games_df().sort_values('GAME_DATE')
     sample_game = upcoming.iloc[0]
@@ -2447,7 +2470,7 @@ def _finish_headlines(handle, home_name: str, away_name: str):
         return []
 
 
-@app.post('/predict/team')
+@app.post('/predict/team', dependencies=[Depends(enforce_predict_rate_limit)])
 def predict_team(request: TeamPredictionRequest):
     if request.home_team_id == request.away_team_id:
         raise HTTPException(status_code=400, detail='home_team_id and away_team_id must be different')

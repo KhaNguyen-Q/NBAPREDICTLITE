@@ -1,6 +1,8 @@
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
+/* IBM Plex Sans is loaded from index.html (preconnect + non-blocking stylesheet). */
 
 :root {
+  /* Text-safe blue: 5.6:1 on white (the brand #1d9bf0 is 3.0:1). */
+  --blue-text: #0a6bb3;
   --bg: #ffffff;
   --bg-soft: #f7f9f9;
   --bg-elevated: #ffffff;
@@ -46,6 +48,7 @@
 }
 
 html.dark {
+  --blue-text: #1d9bf0;
   --bg: #000000;
   --bg-soft: #16181c;
   --bg-elevated: #16181c;
@@ -607,6 +610,7 @@ a:hover {
 
 .pill {
   appearance: none;
+  min-height: 44px; /* WCAG 2.5.5 target size */
   border: 1px solid var(--line-strong);
   background: var(--bg);
   color: var(--ink);
@@ -742,7 +746,7 @@ a:hover {
   display: inline-block;
   font-size: 0.8rem;
   font-weight: 700;
-  color: var(--blue);
+  color: var(--blue-text, var(--blue));
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-pill);
   padding: 0.25rem 0.7rem;
@@ -1061,6 +1065,18 @@ select {
 /* —— Game detail —— */
 .detail-feed {
   padding-top: 0.5rem;
+}
+
+/* Keep prior prediction visible, but clearly stale, while a model switch refetches. */
+.detail-refreshing-body {
+  opacity: 0.55;
+  transition: opacity 180ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .detail-refreshing-body {
+    transition: none;
+  }
 }
 
 .crumb {
@@ -2683,4 +2699,35 @@ select {
 
 .status-with-action p {
   margin: 0;
+}
+
+/* Skip links (a11y): visible only on keyboard focus. */
+.skip-link {
+  position: absolute;
+  left: 0.75rem;
+  top: -4rem;
+  z-index: 1000;
+  padding: 0.6rem 1rem;
+  border-radius: var(--radius-pill);
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  top: 0.75rem;
+}
+
+.x-main:focus,
+.x-rail:focus {
+  outline: none;
+}
+
+/* Replaces the grey "Predict via slate" pseudo nav item: plain help text, not a control. */
+.nav-caption {
+  margin: 0.25rem 0.85rem 0;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  color: var(--ink-soft);
 }
