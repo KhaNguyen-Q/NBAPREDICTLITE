@@ -210,6 +210,39 @@ Create a monitor on [cron-job.org](https://cron-job.org) or [UptimeRobot](https:
 
 After this, GitHub Actions keeps R2 fresh, and Render picks up new releases within `ARTIFACT_SYNC_MINUTES` without a redeploy.
 
+### 11. Sync rosters from ESPN (monthly)
+
+Rosters live in three Postgres tables next to `prediction_log` (same `DATABASE_URL`): `roster_players` (one row per ESPN athlete, with the NBA person id when it can be matched), `roster_team_state` (one fingerprint per team), and `roster_changes` (an audit log of adds, moves, and drops). `scripts/sync_espn_rosters.py` creates them on first run (`CREATE TABLE IF NOT EXISTS`).
+
+How a run works:
+
+1. For each of the 30 teams it requests ESPN's athlete-id listing for the team (about 2 KB).
+2. It hashes the sorted ids. If the hash matches the stored fingerprint, the team is skipped.
+3. For a team that changed, it fetches only the new players (one small request each), records players who show up on another team as moves, and marks players who left the league's rosters as off-roster. The first run seeds each team with a single roster request.
+
+A quiet month costs 30 small requests and writes nothing. Re-running is safe. A team whose listing fails, or comes back with fewer than 8 players, is skipped and nobody is dropped. A team that fails partway through keeps its old fingerprint, so the next run retries it.
+
+The API reads `roster_players` whenever `DATABASE_URL` is set and the tables have rows. Otherwise it falls back to `data/raw/players_raw.csv`. Each `POST /predict/team` response carries `roster` (`roster_source`, `roster_as_of_utc`, `roster_age_days`, `roster_is_stale`) plus top-level `roster_as_of_utc` and `roster_status`. The status is `stale` when either team was last checked more than `ROSTER_STALE_DAYS` (45) days ago, or when the CSV snapshot is in use.
+
+**Run it by hand** (after a trade deadline or a busy signing week; monthly runs can miss moves for weeks):
+
+```text
+# against the dev branch (DEV_DATABASE_URL in .env.local)
+python scripts/sync_espn_rosters.py --dry-run     # diff only, writes nothing
+python scripts/sync_espn_rosters.py
+python scripts/sync_espn_rosters.py --teams LAL,MIL
+python scripts/sync_espn_rosters.py --refresh-details   # also refetch every player's jersey/position (~540 requests)
+```
+
+It prints one `ROSTER_SYNC_SUMMARY {...}` JSON line: teams checked, unchanged, changed, failed; players added, moved, removed, updated, mapped, unmapped; and ESPN calls by type. Exit code `1` means at least one team failed (rerun it), and `2` means no database is configured. Install `nba-api` alongside `requirements-serve.txt` so new players get matched to NBA person ids (the batch requirements already include it).
+
+Tuning knobs (rarely needed): `ESPN_ROSTER_SLEEP_SECONDS` (`0.25`, pause between requests), `ESPN_ROSTER_TIMEOUT_SECONDS` (`10`), `ESPN_ROSTER_RETRIES` (`3`, exponential backoff on timeouts, 429, and 5xx), `ESPN_ROSTER_MIN_SIZE` (`8`), and `ESPN_ROSTER_SEASON` (defaults to the season in progress; 2026-27 is `2027`).
+
+**Schedule it** (pick one):
+
+- **GitHub Actions (free).** Add `.github/workflows/roster-sync.yml` from `roster-sync-workflow.yml` (kept outside the repo because the bot's token cannot write workflow files). It runs at `0 9 1 * *` (09:00 UTC on the 1st) and has a **Run workflow** button with an optional `refresh_details` checkbox. It uses the existing `DATABASE_URL` secret; `DATABASE_URL_UNPOOLED` is optional.
+- **Render Cron Job (paid instance type; Render has no free cron).** In Render, choose **New**, then **Cron Job**, and pick this repo. Set the runtime to **Python 3**, the build command to `pip install -r requirements-serve.txt "nba-api>=1.1.10"`, the command to `python scripts/sync_espn_rosters.py`, and the schedule to `0 9 1 * *`. Add the same `DATABASE_URL` as the web service. This repo has no `render.yaml`, so set it up in the dashboard. **Trigger Run** runs it immediately.
+
 ## Environment variables
 
 ### API (Render / `Dockerfile`)
@@ -240,6 +273,8 @@ After this, GitHub Actions keeps R2 fresh, and Render picks up new releases with
 | `ALLOW_PRODUCTION_DATABASE` | unset | `1` lets a file-based `DATABASE_URL` (for example from `neon init`) be used locally. Leave unset so laptops do not write to production |
 | `DATABASE_POOL_MAX` | `2` | On-process Postgres pool size. Keep this small; Neon PgBouncer already multiplexes |
 | `PREDICTION_LOG_DB_CACHE_SECONDS` | `60` | How long the API caches the filtered log it reads back for confidence calibration |
+| `ROSTER_STALE_DAYS` | `45` | Roster age (days since either team's last ESPN check) after which responses report `roster_status: stale` |
+| `ROSTER_CACHE_SECONDS` | `600` | How long the API caches `roster_players` in memory |
 | `PORT` | set by Render | Listen port (falls back to 8000) |
 | `ADMIN_API_TOKEN` | unset (secret) | Unlocks diagnostics (`/health` details, `/features`, `/monitoring`, `/prediction-quality`, `/pipeline-status`, `/sample-features`) for callers sending `X-Admin-Token: <token>`, and exempts them from the predict rate limit. Set the same value in the Streamlit ops app secrets. On `SERVE_PROFILE=web` these routes return 404 without it |
 | `DIAGNOSTICS_PUBLIC` | unset | `1` reopens the diagnostics routes to everyone (not recommended in production) |
@@ -274,6 +309,7 @@ After this, GitHub Actions keeps R2 fresh, and Render picks up new releases with
 Both workflows share the `r2-artifacts` concurrency group, so they never publish at the same time. Both can also be run manually from the Actions tab.
 
 - **`data-refresh.yml`** (`0 */3 * * *`): `pull --channel all`, then the fast pipeline, then `publish --channel data --require-future-games`. If the scrape produced no game dated today or later, the publish is skipped with a notice and R2 is left unchanged.
+- **Roster sync** (`0 9 1 * *`, monthly): `python scripts/sync_espn_rosters.py`, from GitHub Actions or a Render Cron Job. See setup step 11. This one is not in the repo's workflows yet.
 - **`model-retrain.yml`** (`0 8 * * 1`, Monday 08:00 UTC): `pull --channel all`, a snapshot of the incumbent champion meta, the full pipeline with forced retrain, then the promotion gate. The gate requires that:
   - retrain was triggered,
   - `build_features`, `train_baseline`, `train_tree_model`, and `promote_champion_model` succeeded,
