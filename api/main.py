@@ -507,6 +507,32 @@ def _latest_team_row(df: pd.DataFrame, team_id: int):
     return team_df.iloc[-1]
 
 
+def _date_text(value) -> Optional[str]:
+    if value is None or (not isinstance(value, str) and pd.isna(value)):
+        return None
+    ts = pd.to_datetime(value, errors='coerce')
+    return None if pd.isna(ts) else str(ts.date())
+
+
+def _feature_vintage(home_row, away_row) -> dict:
+    """Data vintage of an inference row pair.
+
+    feature_as_of_date is the latest completed game in the data the features were built from, not the
+    upcoming game's date (that is GAME_DATE on an inference row). Rows built before FEATURE_AS_OF_DATE
+    existed fall back to the later of the two teams' last game dates, or None.
+    """
+    home_last = _date_text(home_row.get('TEAM_LAST_GAME_DATE'))
+    away_last = _date_text(away_row.get('TEAM_LAST_GAME_DATE'))
+    as_of = [d for d in (_date_text(home_row.get('FEATURE_AS_OF_DATE')), _date_text(away_row.get('FEATURE_AS_OF_DATE'))) if d]
+    if not as_of:
+        as_of = [d for d in (home_last, away_last) if d]
+    return {
+        'feature_as_of_date': max(as_of) if as_of else None,
+        'home_last_game_date': home_last,
+        'away_last_game_date': away_last,
+    }
+
+
 def _inference_team_row(inference_df: pd.DataFrame, game_id: str, team_id: int):
     if inference_df.empty:
         return None
@@ -2553,7 +2579,7 @@ def predict_team(request: TeamPredictionRequest):
             'home_team_name': _team_name_from_id(request.home_team_id, str(home_row.get('TEAM_NAME', 'Home Team'))),
             'away_team_name': _team_name_from_id(request.away_team_id, str(away_row.get('TEAM_NAME', 'Away Team'))),
             'game_date': str(pd.to_datetime(upcoming_game.get('GAME_DATE'), errors='coerce').date()),
-            'feature_as_of_date': max(str(home_row.get('GAME_DATE', '')), str(away_row.get('GAME_DATE', ''))),
+            **_feature_vintage(home_row, away_row),
             'source': 'upcoming_schedule',
         },
         'roster': _roster_freshness([request.home_team_id, request.away_team_id]),

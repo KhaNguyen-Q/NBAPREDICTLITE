@@ -282,11 +282,24 @@ def rolling_team_features(df, windows=(5, 10)):
     return df
 
 
-def add_rest_days(df):
+# Days since the team's previous game, capped. Anything longer (season opener after the summer, the
+# first game in the file) means "fully rested", so it gets the cap instead of 150+ days or a 999
+# placeholder. build_inference_features uses the same cap for upcoming games.
+REST_DAYS_CAP = 14
+
+
+def rest_days_between(prev_date, game_date, cap=REST_DAYS_CAP):
+    """Rest days for one game: capped at `cap`, and `cap` when there is no previous game."""
+    if prev_date is None or game_date is None or pd.isna(prev_date) or pd.isna(game_date):
+        return float(cap)
+    return float(min(max((pd.Timestamp(game_date) - pd.Timestamp(prev_date)).days, 0), cap))
+
+
+def add_rest_days(df, cap=REST_DAYS_CAP):
     df = df.sort_values(['TEAM_ID', 'GAME_DATE'])
     df['PREV_GAME_DATE'] = df.groupby('TEAM_ID')['GAME_DATE'].shift(1)
-    df['REST_DAYS'] = (df['GAME_DATE'] - df['PREV_GAME_DATE']).dt.days
-    df['REST_DAYS'] = df['REST_DAYS'].fillna(999)
+    days = (df['GAME_DATE'] - df['PREV_GAME_DATE']).dt.days
+    df['REST_DAYS'] = days.clip(lower=0, upper=cap).fillna(cap).astype(float)
     return df
 
 

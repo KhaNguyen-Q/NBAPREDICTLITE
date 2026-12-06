@@ -17,6 +17,7 @@ from scripts.get_data import (
     fetch_players_data,
     fetch_player_game_logs_data,
     fetch_odds_data,
+    ingest_recent_results,
 )
 from scripts.fetch_schedule import fetch_upcoming_schedule
 from scripts.fetch_availability import fetch_availability_for_upcoming
@@ -41,6 +42,9 @@ RETRAIN_ON_STALE = os.environ.get("PIPELINE_RETRAIN_ON_STALE", "1").strip().lowe
 FORCE_RETRAIN = os.environ.get("PIPELINE_FORCE_RETRAIN", "0").strip().lower() in {"1", "true", "yes"}
 # full = heavy ingest + optional retrain; fast = schedule/availability/inference only (web serve refresh)
 PIPELINE_PROFILE = os.environ.get("PIPELINE_PROFILE", "full").strip().lower()
+# The fast profile also pulls finished games from ESPN and rebuilds games_with_features.csv, so served
+# features track the season. Without it nothing refreshed games_raw.csv between full runs.
+FAST_PROFILE_INGEST = os.environ.get("PIPELINE_FAST_INGEST", "1").strip().lower() in {"1", "true", "yes"}
 MIN_PROCESSED_ROWS_FOR_RETRAIN = int(os.environ.get("MIN_PROCESSED_ROWS_FOR_RETRAIN", "3000"))
 MIN_UPCOMING_ROWS_FOR_RETRAIN = int(os.environ.get("MIN_UPCOMING_ROWS_FOR_RETRAIN", "2"))
 MIN_PLAYER_LOG_ROWS_FOR_RETRAIN = int(os.environ.get("MIN_PLAYER_LOG_ROWS_FOR_RETRAIN", "1000"))
@@ -84,10 +88,16 @@ def _run_with_retry(step_name, fn, max_attempts=3):
     return {"step": step_name, "status": "failed", "error": last_error}
 
 
-def _pipeline_steps_for_profile(profile: str):
-    """Batch profiles: full = heavy lift; fast = serve-layer refresh only."""
+def _pipeline_steps_for_profile(profile: str, fast_ingest: bool = None):
+    """Batch profiles: full = heavy lift; fast = serve-layer refresh (plus ESPN results unless disabled)."""
+    if fast_ingest is None:
+        fast_ingest = FAST_PROFILE_INGEST
     if profile in {"fast", "serve", "web"}:
-        return [
+        results = [
+            ("ingest_results", ingest_recent_results),
+            ("build_features", build_features_main),
+        ] if fast_ingest else []
+        return results + [
             ("fetch_schedule", lambda: fetch_upcoming_schedule(days_ahead=7)),
             ("fetch_availability", fetch_availability_for_upcoming),
             ("build_inference_features", build_inference_features_main),

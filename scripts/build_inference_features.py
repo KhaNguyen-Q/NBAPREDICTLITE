@@ -1,5 +1,6 @@
 import os
 import sys
+import re
 from datetime import datetime, timezone
 
 import pandas as pd
@@ -9,8 +10,13 @@ ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
+from scripts.build_features import REST_DAYS_CAP, rest_days_between  # noqa: E402
 
 PROCESSED_PATH = "data/processed/games_with_features.csv"
+# pts_last10 etc. Training rows hold the mean of the N games *before* that game; for an upcoming game the
+# latest completed game counts too, so these are recomputed instead of copied from the latest row.
+ROLLING_FEATURE = re.compile(r"^(pts|reb|ast|fg_pct|fg3_pct|ft_pct|plus_minus)_last(\d+)$")
+WIN_STREAK_WINDOW = 5
 UPCOMING_PATH = "data/raw/upcoming_games.csv"
 INJURIES_PATH = "data/raw/injuries_raw.csv"
 OUTPUT_PATH = "data/processed/upcoming_inference_features.csv"
@@ -34,9 +40,54 @@ def _current_team_injury_impact(injuries_df, team_id, game_date):
 
 
 def _rest_days(latest_game_date, target_date):
-    if pd.isna(latest_game_date) or pd.isna(target_date):
-        return 5.0
-    return float(max(0, min((target_date - latest_game_date).days, 14)))
+    """Same rule as training (build_features.add_rest_days): capped, cap when there is no previous game."""
+    return rest_days_between(latest_game_date, target_date, cap=REST_DAYS_CAP)
+
+
+def _game_day(ts):
+    """Calendar day of a game as the league counts it.
+
+    Schedule rows from ESPN carry the UTC tip-off, so a 10 pm ET game reads as the next UTC day; those
+    are converted to US Eastern. Date-only rows (midnight) are already the game day.
+    """
+    ts = pd.Timestamp(ts)
+    if pd.isna(ts):
+        return pd.NaT
+    if ts.tzinfo is None and (ts.hour or ts.minute or ts.second):
+        ts = ts.tz_localize('UTC')
+    if ts.tzinfo is not None:
+        ts = ts.tz_convert('America/New_York').tz_localize(None)
+    return ts.normalize()
+
+
+def _previous_game_day(team_id, game_day, last_completed, scheduled_days):
+    """The team's previous game: its last completed game or an earlier game in this schedule window."""
+    earlier = [d for d in scheduled_days.get(team_id, ()) if d < game_day]
+    candidates = [d for d in [last_completed, max(earlier) if earlier else None] if d is not None and pd.notna(d)]
+    return max(candidates) if candidates else None
+
+
+def _forward_rolling(team_games: pd.DataFrame, columns) -> dict:
+    """Rolling means that include the team's latest completed game (the 'next row' of training).
+
+    Windows run across the season boundary, like training: the first games of a season still see the
+    end of the previous one.
+    """
+    out = {}
+    for col in columns:
+        match = ROLLING_FEATURE.match(col)
+        if not match:
+            continue
+        source = match.group(1).upper()
+        window = int(match.group(2))
+        if source not in team_games.columns:
+            continue
+        values = pd.to_numeric(team_games[source], errors='coerce').dropna().tail(window)
+        if not values.empty:
+            out[col] = float(values.mean())
+    if 'WIN_STREAK' in columns and 'WIN' in team_games.columns:
+        out['WIN_STREAK'] = float(pd.to_numeric(team_games['WIN'], errors='coerce').fillna(0).tail(WIN_STREAK_WINDOW).sum())
+    return out
 
 
 def build_inference_features(
@@ -97,6 +148,15 @@ def build_inference_features(
         .set_index('TEAM_ID')
     )
     last_game_date = processed.groupby('TEAM_ID')['GAME_DATE'].max().to_dict()
+    # Data vintage: the latest completed game anywhere in the processed data.
+    feature_as_of = processed['GAME_DATE'].max()
+    games_by_team = {tid: grp for tid, grp in processed.sort_values('GAME_DATE').groupby('TEAM_ID')}
+    # Games later in the window rest from the scheduled game before them, not the last completed one.
+    scheduled_days = {}
+    for _, game in upcoming.iterrows():
+        day = _game_day(pd.to_datetime(game['GAME_DATE'], errors='coerce'))
+        for col in ('HOME_TEAM_ID', 'AWAY_TEAM_ID'):
+            scheduled_days.setdefault(int(game[col]), set()).add(day)
 
     rows = []
     for _, game in upcoming.iterrows():
@@ -120,12 +180,27 @@ def build_inference_features(
             }
             for col in numeric_cols:
                 row[col] = float(latest.get(col, 0.0)) if pd.notna(latest.get(col, np.nan)) else 0.0
+            row.update(_forward_rolling(games_by_team.get(team_id, pd.DataFrame()), numeric_cols))
 
-            rest = _rest_days(last_game_date.get(team_id), game_date)
+            last_completed = last_game_date.get(team_id)
+            last_completed = last_completed.normalize() if last_completed is not None and pd.notna(last_completed) else None
+            prev_day = _previous_game_day(team_id, _game_day(game_date), last_completed, scheduled_days)
+            rest = _rest_days(prev_day, _game_day(game_date))
             row['REST_DAYS'] = rest
-            row['BACK_TO_BACK'] = 1.0 if rest <= 1 else 0.0
+            row['BACK_TO_BACK'] = 1.0 if rest == 1 else 0.0
             row['TRAVEL_DISTANCE'] = 0.0 if is_home else float(row.get('TRAVEL_DISTANCE', 0.0))
             row['TIMEZONE_SHIFT'] = 0.0 if is_home else float(row.get('TIMEZONE_SHIFT', 0.0))
+            travel_km = 0.0 if is_home else float(row.get('TRAVEL_KM', 0.0))
+            tz_diff = 0.0 if is_home else float(row.get('TZ_DIFF', 0.0))
+            # Same formula as build_features.build_fatigue_index, with this game's rest.
+            row['fatigue_index'] = (
+                0.4 * row['BACK_TO_BACK'] + 0.3 * (1.0 / (rest + 1.0))
+                + 0.2 * min(max(travel_km / 3000.0, 0.0), 1.0) + 0.1 * min(abs(tz_diff), 3.0)
+            )
+            row['TEAM_LAST_GAME_DATE'] = (
+                last_game_date[team_id].strftime('%Y-%m-%d') if team_id in last_game_date else None
+            )
+            row['FEATURE_AS_OF_DATE'] = feature_as_of.strftime('%Y-%m-%d') if pd.notna(feature_as_of) else None
             row['INJURY_IMPACT'] = _current_team_injury_impact(injuries, team_id, game_date)
             row['HOME_TEAM'] = float(home_id)
             row['AWAY_TEAM'] = float(away_id)

@@ -230,7 +230,9 @@ export interface TeamPredictionResponse {
     home_team_name?: string
     away_team_name?: string
     game_date?: string
-    feature_as_of_date?: string
+    feature_as_of_date?: string | null
+    home_last_game_date?: string | null
+    away_last_game_date?: string | null
     source?: string
   }
   probability_report: ProbabilityReport
