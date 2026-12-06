@@ -5,15 +5,30 @@ the latest GAME_DATE already in the CSVs, completed games come from ESPN `scoreb
 scores from `summary?event=`, converted to the exact nba_api column layout. Rows already in the CSVs win
 over ESPN rows, and a later nba_api fetch rewrites both files wholesale.
 
-GAME_ID is the NBA id when upcoming_games.csv / the prediction log has the same teams on that date, else
-the bare numeric ESPN event id (the same id fetch_schedule's ESPN fallback writes). Ids stay numeric
-because every reader round-trips GAME_ID through read_csv, and one non-numeric value would turn the whole
-column into zero-padded strings that no longer join with the prediction log.
+Also the fast pipeline profile's results step (get_data.ingest_recent_results) and the season backfill:
+
+    python scripts/espn_ingest.py --start 2026-10-01 --end 2026-12-05
+
+Re-running is safe. A game whose team rows (and, for regular-season games, player logs) are already stored
+is skipped from the scoreboard alone, without its summary request; the CSVs are written after every
+--chunk-days chunk, so an interrupted run keeps what it fetched and the next run continues.
+
+Two id spaces. GAME_ID is the NBA id (8 digits once read as a number, e.g. 22601201) when
+upcoming_games.csv or the prediction log has the same teams within a day of the ESPN date, else the bare
+numeric ESPN event id (9 digits, starting 4, e.g. 401909853; the same id fetch_schedule's ESPN fallback
+writes). The two ranges cannot collide. ESPN publishes no NBA game id and stats.nba.com / cdn.nba.com are
+blocked from CI, so most backfilled games keep the ESPN id. That is fine because GAME_ID is only a join key:
+it pairs a game's two team rows and joins a game to the prediction log. Features order games by
+(TEAM_ID, GAME_DATE), never by GAME_ID, and GAME_ID / SEASON_ID are never model inputs (the API
+neutralizes them at serve time). Ids stay numeric because every reader round-trips GAME_ID through
+read_csv, and one non-numeric value would turn the whole column into zero-padded strings that no longer
+join with the prediction log.
 """
 
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import csv
 import json
 import os
@@ -42,7 +57,10 @@ ESPN_SUMMARY_URL = os.environ.get(
     "ESPN_SUMMARY_URL",
     "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary",
 )
-ESPN_INGEST_MAX_DAYS = int(os.environ.get("ESPN_INGEST_MAX_DAYS", "200"))
+# A whole season plus the offseason gap fits, so a refresh after months without ingest is not cut short.
+ESPN_INGEST_MAX_DAYS = int(os.environ.get("ESPN_INGEST_MAX_DAYS", "400"))
+# Results are written to the CSVs after every chunk, so an interrupted backfill resumes where it stopped.
+ESPN_INGEST_CHUNK_DAYS = int(os.environ.get("ESPN_INGEST_CHUNK_DAYS", "7"))
 ESPN_INGEST_SLEEP_SECONDS = float(os.environ.get("ESPN_INGEST_SLEEP_SECONDS", "0.3"))
 ESPN_INGEST_RETRIES = int(os.environ.get("ESPN_INGEST_RETRIES", "2"))
 
@@ -356,14 +374,66 @@ def _daterange(start: date, end: date) -> Iterable[date]:
         day += timedelta(days=1)
 
 
-def fetch_espn_rows(start: date, end: date, id_index: List[dict], resolver: PlayerIdResolver) -> dict:
+def _event_team_ids(event: dict) -> Optional[Tuple[int, int, int]]:
+    """(home_team_id, away_team_id, season_type) from a scoreboard event, without the summary call."""
+    competition = (event.get("competitions") or [{}])[0] or {}
+    ids = {}
+    for comp in competition.get("competitors") or []:
+        team = comp.get("team") or {}
+        profile = resolve_team(abbr=team.get("abbreviation"), team_name=team.get("displayName"))
+        if not profile or profile.get("team_id") is None:
+            return None
+        ids[str(comp.get("homeAway") or "").lower()] = int(profile["team_id"])
+    if set(ids) != {"home", "away"}:
+        return None
+    season_type = _int_or_none((event.get("season") or {}).get("type")) or 2
+    return ids["home"], ids["away"], season_type
+
+
+def existing_team_days(path: str) -> set:
+    """{(TEAM_ID, 'YYYY-MM-DD')} already stored in games_raw.csv or player_game_logs_raw.csv."""
+    df = _read_csv(path, usecols=lambda c: c in ("TEAM_ID", "GAME_DATE"))
+    if df.empty or not {"TEAM_ID", "GAME_DATE"}.issubset(df.columns):
+        return set()
+    team = pd.to_numeric(df["TEAM_ID"], errors="coerce")
+    day = pd.to_datetime(df["GAME_DATE"], errors="coerce").dt.strftime("%Y-%m-%d")
+    ok = team.notna() & day.notna()
+    return set(zip(team[ok].astype(int), day[ok]))
+
+
+def already_stored(teams: Tuple[int, int, int], day: date, games_have: set, logs_have: set) -> bool:
+    """True when both team rows (and, for regular-season games, player logs) are already in the CSVs."""
+    home, away, season_type = teams
+    key = day.isoformat()
+    if (home, key) not in games_have or (away, key) not in games_have:
+        return False
+    if season_type in PLAYER_LOG_SEASON_TYPES:
+        return (home, key) in logs_have and (away, key) in logs_have
+    return True
+
+
+def fetch_espn_rows(
+    start: date,
+    end: date,
+    id_index: List[dict],
+    resolver: PlayerIdResolver,
+    games_have: Optional[set] = None,
+    logs_have: Optional[set] = None,
+) -> dict:
+    """Completed games from start..end. Games already in the CSVs are skipped before their summary call."""
+    games_have = games_have or set()
+    logs_have = logs_have or set()
     team_rows, player_rows, unmatched = [], [], []
     stats = {
         "days_scanned": 0, "days_failed": 0, "games_completed": 0, "games_parsed": 0,
-        "games_skipped": 0, "games_nba_id_matched": 0, "summary_failures": 0,
+        "games_skipped": 0, "games_already_stored": 0, "games_nba_id_matched": 0, "summary_failures": 0,
+        "requests": 0,
     }
     for day in _daterange(start, end):
         stats["days_scanned"] += 1
+        if ESPN_INGEST_SLEEP_SECONDS > 0 and stats["requests"]:
+            time.sleep(ESPN_INGEST_SLEEP_SECONDS)
+        stats["requests"] += 1
         try:
             scoreboard = _get_with_retry(ESPN_SCOREBOARD_URL, {"dates": day.strftime("%Y%m%d")})
         except Exception as exc:
@@ -376,8 +446,13 @@ def fetch_espn_rows(start: date, end: date, id_index: List[dict], resolver: Play
         ]
         for event in events:
             stats["games_completed"] += 1
+            teams = _event_team_ids(event)
+            if teams is not None and already_stored(teams, day, games_have, logs_have):
+                stats["games_already_stored"] += 1
+                continue
             if ESPN_INGEST_SLEEP_SECONDS > 0:
                 time.sleep(ESPN_INGEST_SLEEP_SECONDS)
+            stats["requests"] += 1
             try:
                 summary = _get_with_retry(ESPN_SUMMARY_URL, {"event": event.get("id")})
             except Exception as exc:
@@ -494,7 +569,16 @@ def ingest(
     max_days: int = ESPN_INGEST_MAX_DAYS,
     prediction_log_path: Optional[str] = os.path.join("reports", "prediction_log.csv"),
     update_players: bool = True,
+    chunk_days: Optional[int] = None,
+    time_budget_seconds: Optional[float] = None,
 ) -> dict:
+    """Fetch completed ESPN games in [start, end] into games_raw.csv and player_game_logs_raw.csv.
+
+    Idempotent and resumable: games whose rows are already stored are skipped before their summary
+    call, and the CSVs are written after every `chunk_days` chunk. With `time_budget_seconds` the run
+    stops between chunks once the budget is spent (summary["complete"] is False); the next run starts
+    from the latest stored date and continues.
+    """
     games_path = os.path.join(raw_dir, "games_raw.csv")
     logs_path = os.path.join(raw_dir, "player_game_logs_raw.csv")
     players_path = os.path.join(raw_dir, "players_raw.csv")
@@ -514,30 +598,67 @@ def ingest(
 
     resolver = PlayerIdResolver(_read_csv(players_path))
     id_index = load_game_id_index(os.path.join(raw_dir, "upcoming_games.csv"), prediction_log_path)
-    fetched = fetch_espn_rows(start, end, id_index, resolver)
-    games, logs = fetched["games"], fetched["player_logs"]
-    if latest_logs is not None and not logs.empty:
-        logs = logs[pd.to_datetime(logs["GAME_DATE"]).dt.date >= latest_logs]
+    games_have = existing_team_days(games_path)
+    logs_have = existing_team_days(logs_path)
 
-    games_added = merge_into_csv(games_path, games, ["TEAM_ID", "GAME_DATE"], GAMES_COLUMNS)
-    logs_added = merge_into_csv(logs_path, logs, ["PLAYER_ID", "GAME_DATE"], PLAYER_LOG_COLUMNS)
-    teams_updated = update_player_teams(players_path, logs) if update_players else 0
+    fetched = {"stats": Counter(), "unmatched_players": [], "player_logs_seen": 0}
+    games_added = logs_added = teams_updated = 0
+    chunk_days = max(1, int(chunk_days or ESPN_INGEST_CHUNK_DAYS))
+    chunk_start = start
+    days_failed_all = True
+    started = time.monotonic()
+    stopped_early_at = None
+    while chunk_start <= end:
+        if time_budget_seconds and time.monotonic() - started > time_budget_seconds:
+            stopped_early_at = chunk_start
+            print(f"ESPN ingest: time budget of {time_budget_seconds:.0f}s spent; stopping before {chunk_start}")
+            break
+        chunk_end = min(end, chunk_start + timedelta(days=chunk_days - 1))
+        try:
+            part = fetch_espn_rows(chunk_start, chunk_end, id_index, resolver, games_have, logs_have)
+            days_failed_all = False
+        except RuntimeError as exc:  # every scoreboard in the chunk failed
+            print(f"Warning: {exc}")
+            part = None
+        if part is not None:
+            games, logs = part["games"], part["player_logs"]
+            # Written per chunk so an interrupted backfill keeps what it already fetched.
+            games_added += merge_into_csv(games_path, games, ["TEAM_ID", "GAME_DATE"], GAMES_COLUMNS)
+            logs_added += merge_into_csv(logs_path, logs, ["PLAYER_ID", "GAME_DATE"], PLAYER_LOG_COLUMNS)
+            if update_players:
+                teams_updated += update_player_teams(players_path, logs)
+            for frame, have in ((games, games_have), (logs, logs_have)):
+                if not frame.empty:
+                    have.update(zip(frame["TEAM_ID"].astype(int), frame["GAME_DATE"].astype(str)))
+            fetched["stats"].update(part["stats"])
+            fetched["unmatched_players"].extend(part["unmatched_players"])
+            fetched["player_logs_seen"] += len(logs)
+            print(
+                f"ESPN ingest {chunk_start}..{chunk_end}: {part['stats']['games_parsed']} games parsed, "
+                f"{part['stats']['games_already_stored']} already stored, {len(games)} team rows, {len(logs)} player rows"
+            )
+        chunk_start = chunk_end + timedelta(days=1)
+    if days_failed_all and stopped_early_at is None:
+        raise RuntimeError(f"ESPN scoreboard failed for every day from {start} to {end}")
+    fetched["stats"] = dict(fetched["stats"])
 
     unmatched = fetched["unmatched_players"]
     max_game_date = latest_game_date(games_path)
-    player_rows_seen = len(fetched["player_logs"]) + len(unmatched)
+    player_rows_seen = fetched["player_logs_seen"] + len(unmatched)
     summary = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "window_start": start.isoformat(),
         "window_end": end.isoformat(),
         "window_capped": capped,
+        "complete": stopped_early_at is None,
+        "resume_from": stopped_early_at.isoformat() if stopped_early_at else None,
         **fetched["stats"],
-        "game_rows_fetched": int(len(games)),
+        "game_rows_fetched": int(games_added),
         "game_rows_added": int(games_added),
-        "player_rows_fetched": int(len(fetched["player_logs"])),
+        "player_rows_fetched": int(fetched["player_logs_seen"]),
         "player_rows_added": int(logs_added),
         "players_unmatched": len(unmatched),
-        "player_match_rate": round(len(fetched["player_logs"]) / player_rows_seen, 4) if player_rows_seen else None,
+        "player_match_rate": round(fetched["player_logs_seen"] / player_rows_seen, 4) if player_rows_seen else None,
         "unmatched_sample": sorted(set(unmatched))[:25],
         "player_teams_updated": teams_updated,
         "max_game_date": max_game_date.isoformat() if max_game_date else None,
@@ -562,6 +683,8 @@ def main(argv=None):
     parser.add_argument("--max-days", type=int, default=ESPN_INGEST_MAX_DAYS)
     parser.add_argument("--prediction-log", default=os.path.join("reports", "prediction_log.csv"))
     parser.add_argument("--no-update-players", action="store_true")
+    parser.add_argument("--chunk-days", type=int, default=ESPN_INGEST_CHUNK_DAYS,
+                        help="days fetched between CSV writes (an interrupted run resumes from the CSVs)")
     args = parser.parse_args(argv)
     summary = ingest(
         raw_dir=args.raw_dir,
@@ -570,6 +693,7 @@ def main(argv=None):
         max_days=args.max_days,
         prediction_log_path=args.prediction_log,
         update_players=not args.no_update_players,
+        chunk_days=args.chunk_days,
     )
     print(json.dumps(summary, indent=2))
 

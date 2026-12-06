@@ -243,6 +243,29 @@ Tuning knobs (rarely needed): `ESPN_ROSTER_SLEEP_SECONDS` (`0.25`, pause between
 - **GitHub Actions (free).** Add `.github/workflows/roster-sync.yml` from `roster-sync-workflow.yml` (kept outside the repo because the bot's token cannot write workflow files). It runs at `0 9 1 * *` (09:00 UTC on the 1st) and has a **Run workflow** button with an optional `refresh_details` checkbox. It uses the existing `DATABASE_URL` secret; `DATABASE_URL_UNPOOLED` is optional.
 - **Render Cron Job (paid instance type; Render has no free cron).** In Render, choose **New**, then **Cron Job**, and pick this repo. Set the runtime to **Python 3**, the build command to `pip install -r requirements-serve.txt "nba-api>=1.1.10"`, the command to `python scripts/sync_espn_rosters.py`, and the schedule to `0 9 1 * *`. Add the same `DATABASE_URL` as the web service. This repo has no `render.yaml`, so set it up in the dashboard. **Trigger Run** runs it immediately.
 
+### 12. Catch up on games (season backfill)
+
+`games_raw.csv` and `player_game_logs_raw.csv` only grow when a pipeline run ingests results. The checked-in seed ends 2026-04-01, and no workflow has published newer games since. The every-3-hours `data-refresh.yml` ran the fast profile, which never ingested games, and republished the same April files each time. `model-retrain.yml` (weekly) ingests games but publishes data only when a new champion passes the promotion gate, and its ESPN fallback stopped 200 days back, which would have skipped April and May. Served form therefore stayed at April 2026: every team showed `REST_DAYS` 14 and last-10 averages from last season.
+
+The fast profile now ingests ESPN results first, so nothing has to be done by hand. To publish right away instead of waiting for the next cron, open **Actions**, choose **Data refresh**, then **Run workflow** on `main` (it has no inputs). The first run scans from the latest stored game (2026-04-01 in the seed) to today: about 250 scoreboard requests plus one summary per new game, roughly 7 minutes. Later runs fetch only new games. Render picks the release up within `ARTIFACT_SYNC_MINUTES`.
+
+To backfill a window by hand (same code path, safe to re-run, resumes after an interruption):
+
+```text
+python scripts/espn_ingest.py --start 2026-10-01 --end 2026-12-05
+python scripts/build_features.py
+python scripts/build_inference_features.py
+python scripts/r2_sync.py publish --channel data --require-future-games   # needs the R2 write token
+```
+
+Rest days and form windows (`scripts/build_features.py`, `scripts/build_inference_features.py`):
+
+- `REST_DAYS` is days since the team's previous game, capped at 14. A season opener, or a team's first game in the data, gets 14 ("fully rested"), not 150+ days or the old `999` placeholder. Upcoming games count from the previous scheduled game in the window when there is one, so the second game of a back-to-back is a back-to-back.
+- `pts_last10` and the other rolling windows carry across the season boundary, as they always have in training, so the first games of a season still average the end of the previous one. Resetting at the opener would make early-season rows 1-to-3-game averages that the model never saw in training. For upcoming games the windows include the latest completed game.
+- Inference rows carry `FEATURE_AS_OF_DATE` (the latest completed game in the data) and `TEAM_LAST_GAME_DATE`. `POST /predict/team` reports them as `game.feature_as_of_date`, `game.home_last_game_date`, and `game.away_last_game_date`.
+
+The regenerated CSVs are not committed. R2 is the source of truth for data, and the checked-in copies are only the cold-start seed.
+
 ## Environment variables
 
 ### API (Render / `Dockerfile`)
@@ -289,13 +312,16 @@ Tuning knobs (rarely needed): `ESPN_ROSTER_SLEEP_SECONDS` (`0.25`, pause between
 | Variable | Where | Purpose |
 |----------|-------|---------|
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | Repo secrets (read-write token) | Pull and publish in both workflows |
-| `PIPELINE_MODE=once`, `PIPELINE_PROFILE=fast` | Set in `data-refresh.yml` | Fast pipeline: schedule, availability, inference features, reports |
+| `PIPELINE_MODE=once`, `PIPELINE_PROFILE=fast` | Set in `data-refresh.yml` | Fast pipeline: ESPN results, feature rebuild, schedule, availability, inference features, reports |
+| `PIPELINE_FAST_INGEST` | default `1` | `0` drops the ESPN results step and the feature rebuild from the fast profile |
+| `PIPELINE_FAST_INGEST_TIME_BUDGET_SECONDS` | default `900` | The fast profile's ESPN results step stops between chunks after this long; the next run continues |
 | `PIPELINE_PROFILE=full`, `PIPELINE_FORCE_RETRAIN=1` | Set in `model-retrain.yml` | Full ingest, feature build, retrain, promotion |
 | `PIPELINE_SKIP_HEAVY_TRAIN` | `skip_heavy_train` dispatch input | `1` skips the player model and automl challenger |
 | `REQUIRE_FRESH_GAMES` | `require_fresh_games` dispatch input (always on for cron) | Block publishing unless games came from `nba_api` or `espn_fallback` this run and the latest `GAME_DATE` is within 3 days |
 | `DATABASE_URL` | Repo secret (optional) | Pooled Neon URL; quality reports grade the Postgres prediction log. Empty falls back to the CSV |
 | `NBA_API_PROXY` | Repo secret (optional) | Residential proxy URL for stats.nba.com. Without it, blocked runs use the ESPN fallback |
-| `ESPN_INGEST_MAX_DAYS` | default `200` | Maximum days the ESPN fallback scans back from today |
+| `ESPN_INGEST_MAX_DAYS` | default `400` | Maximum days the ESPN ingest scans back from today (covers an offseason gap) |
+| `ESPN_INGEST_CHUNK_DAYS` | default `7` | Days fetched between CSV writes |
 | `PROMOTION_MIN_IMPROVEMENT` | default `0.005` | How much the new champion's score must beat the incumbent's (lower is better) |
 
 ### Frontend (Vercel)
@@ -308,7 +334,7 @@ Tuning knobs (rarely needed): `ESPN_ROSTER_SLEEP_SECONDS` (`0.25`, pause between
 
 Both workflows share the `r2-artifacts` concurrency group, so they never publish at the same time. Both can also be run manually from the Actions tab.
 
-- **`data-refresh.yml`** (`0 */3 * * *`): `pull --channel all`, then the fast pipeline, then `publish --channel data --require-future-games`. If the scrape produced no game dated today or later, the publish is skipped with a notice and R2 is left unchanged.
+- **`data-refresh.yml`** (`0 */3 * * *`): `pull --channel all`, then the fast pipeline, then `publish --channel data --require-future-games`. The fast pipeline starts with ESPN results since the latest stored game and a rebuild of `games_with_features.csv`, so team form follows the season between retrains. If the scrape produced no game dated today or later, the publish is skipped with a notice and R2 is left unchanged.
 - **Roster sync** (`0 9 1 * *`, monthly): `python scripts/sync_espn_rosters.py`, from GitHub Actions or a Render Cron Job. See setup step 11. This one is not in the repo's workflows yet.
 - **`model-retrain.yml`** (`0 8 * * 1`, Monday 08:00 UTC): `pull --channel all`, a snapshot of the incumbent champion meta, the full pipeline with forced retrain, then the promotion gate. The gate requires that:
   - retrain was triggered,

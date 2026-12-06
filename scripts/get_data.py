@@ -98,6 +98,25 @@ def _run_espn_ingest():
     return _ESPN_INGEST_SUMMARY
 
 
+FAST_INGEST_TIME_BUDGET_SECONDS = float(os.environ.get("PIPELINE_FAST_INGEST_TIME_BUDGET_SECONDS", "900"))
+
+
+def ingest_recent_results(time_budget_seconds=FAST_INGEST_TIME_BUDGET_SECONDS):
+    """Completed games and player logs since the latest stored date, straight from ESPN.
+
+    Used by the fast pipeline profile so finished games reach games_raw.csv without the full
+    nba_api ingest. Repeated runs only fetch new games; a long gap is filled over several runs
+    when the time budget runs out.
+    """
+    from scripts.espn_ingest import ingest
+
+    summary = ingest(raw_dir=RAW_DIR, time_budget_seconds=time_budget_seconds)
+    for dataset, path in (("games", "games_raw.csv"), ("player_game_logs", "player_game_logs_raw.csv")):
+        rows = len(pd.read_csv(os.path.join(RAW_DIR, path), usecols=["GAME_DATE"]))
+        _record_data_source(dataset, "espn", reason="fast profile results ingest", rows=rows, espn_ingest=summary)
+    return summary
+
+
 def _espn_fallback_or_cache(dataset, save_path, columns, label, reason):
     if ESPN_FALLBACK_ENABLED:
         try:
