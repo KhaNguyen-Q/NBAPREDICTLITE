@@ -175,8 +175,10 @@ export interface TeamProjectionBlock {
   /** API may return a string or a nested object (e.g. absence_redistribution). */
   context_adjustment?: string | Record<string, unknown>
   coverage_note?: string
-  /** player_model | degraded_heuristic | unavailable | pending | error */
+  /** player_model | degraded_heuristic | degraded (failed consistency checks) | unavailable | pending | error */
   projection_status?: string
+  /** Names of the consistency checks the projected stat line failed (status is then `degraded`). */
+  invariant_violations?: string[]
 }
 
 export interface ConfidenceDriver {
@@ -244,8 +246,19 @@ export interface TeamPredictionResponse {
     home?: TeamProjectionBlock
     away?: TeamProjectionBlock
   }
-  /** ready | pending (server time budget hit; retry shortly) | error. Absent on older APIs. */
-  projection_status?: 'ready' | 'pending' | 'error'
+  /**
+   * ready | pending (server time budget hit; retry shortly) | error |
+   * degraded (a projected team stat line failed consistency checks). Absent on older APIs.
+   */
+  projection_status?: 'ready' | 'pending' | 'error' | 'degraded'
+  /** Projected score split; the margin follows the win probability by construction. */
+  projection_summary?: {
+    home_points?: number
+    away_points?: number
+    projected_margin?: number
+    margin_basis?: string
+    margin_consistent_with_win_probability?: boolean
+  }
   advisory?: Advisory
   data_quality?: {
     alerts?: {
