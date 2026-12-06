@@ -16,30 +16,85 @@ const API_URL =
     ? 'http://127.0.0.1:8000'
     : String(rawApi).replace(/\/$/, '')
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_URL}${path}`, {
-    ...init,
-    headers: {
-      Accept: 'application/json',
-      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(init?.headers || {}),
-    },
-  })
+/** Default budget for API calls. A hung request must surface as an error, never an endless skeleton. */
+export const DEFAULT_TIMEOUT_MS = 15_000
 
-  if (!response.ok) {
-    let detail = `${response.status} ${response.statusText}`
-    try {
-      const body = await response.json()
-      if (body?.detail) {
-        detail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail)
-      }
-    } catch {
-      // keep status text
-    }
-    throw new Error(detail)
+export type ApiErrorKind = 'timeout' | 'network' | 'http'
+
+export class ApiError extends Error {
+  readonly kind: ApiErrorKind
+  readonly status?: number
+
+  constructor(kind: ApiErrorKind, message: string, status?: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.kind = kind
+    this.status = status
   }
+}
 
-  return response.json() as Promise<T>
+export interface RequestOptions extends RequestInit {
+  /** Abort and reject with ApiError('timeout') after this many ms. */
+  timeoutMs?: number
+}
+
+export function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException && (err.name === 'AbortError' || err.name === 'TimeoutError')
+}
+
+async function requestJson<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, signal: callerSignal, ...init } = options
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = window.setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+  const forwardAbort = () => controller.abort()
+  if (callerSignal?.aborted) controller.abort()
+  callerSignal?.addEventListener('abort', forwardAbort, { once: true })
+
+  try {
+    const response = await fetch(`${API_URL}${path}`, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json',
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(init.headers || {}),
+      },
+    })
+
+    if (!response.ok) {
+      let detail = `${response.status} ${response.statusText}`
+      try {
+        const body = await response.json()
+        if (body?.detail) {
+          detail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail)
+        }
+      } catch {
+        // keep status text
+      }
+      throw new ApiError('http', detail, response.status)
+    }
+
+    // Read the body inside the try so a stalled body is also covered by the timeout.
+    return (await response.json()) as T
+  } catch (err) {
+    if (err instanceof ApiError) throw err
+    if (timedOut) {
+      throw new ApiError(
+        'timeout',
+        `The prediction server took longer than ${Math.round(timeoutMs / 1000)}s to answer. It may be waking up.`,
+      )
+    }
+    // Caller cancelled (unmount / navigation): rethrow the abort untouched so callers can ignore it.
+    if (callerSignal?.aborted) throw err
+    throw new ApiError('network', 'Could not reach the prediction server. Check your connection.')
+  } finally {
+    window.clearTimeout(timer)
+    callerSignal?.removeEventListener('abort', forwardAbort)
+  }
 }
 
 export function getApiBaseUrl(): string {
@@ -88,14 +143,15 @@ export function fetchStandings(conference: 'east' | 'west' | 'all' = 'all'): Pro
   return requestJson<StandingsResponse>(`/standings?conference=${conference}`)
 }
 
-export function fetchLiveGames(date?: string): Promise<LiveGamesResponse> {
+export function fetchLiveGames(date?: string, options?: RequestOptions): Promise<LiveGamesResponse> {
   const q = date ? `?date=${encodeURIComponent(date)}` : ''
-  return requestJson<LiveGamesResponse>(`/games/live${q}`)
+  return requestJson<LiveGamesResponse>(`/games/live${q}`, { timeoutMs: 8_000, ...options })
 }
 
-export function fetchLiveBoxscore(eventId: string): Promise<LiveBoxscoreResponse> {
+export function fetchLiveBoxscore(eventId: string, options?: RequestOptions): Promise<LiveBoxscoreResponse> {
   return requestJson<LiveBoxscoreResponse>(
     `/games/live/${encodeURIComponent(eventId)}/boxscore`,
+    options,
   )
 }
 
@@ -103,10 +159,18 @@ export function fetchPlayerPhoto(playerId: number): Promise<PlayerPhotoResponse>
   return requestJson<PlayerPhotoResponse>(`/players/${playerId}/photo`)
 }
 
-export function predictTeam(payload: TeamPredictionRequest): Promise<TeamPredictionResponse> {
+/** Full payloads (projections + headlines) get a longer budget than the probability-only call. */
+export const PREDICT_TIMEOUT_MS = 30_000
+
+export function predictTeam(
+  payload: TeamPredictionRequest,
+  options?: RequestOptions,
+): Promise<TeamPredictionResponse> {
   return requestJson<TeamPredictionResponse>('/predict/team', {
     method: 'POST',
     body: JSON.stringify(payload),
+    timeoutMs: PREDICT_TIMEOUT_MS,
+    ...options,
   })
 }
 

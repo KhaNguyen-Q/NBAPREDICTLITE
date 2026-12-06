@@ -1,5 +1,7 @@
 import asyncio
 import os
+import threading
+from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
@@ -31,6 +33,8 @@ from api.services import prediction_store
 from api.services.player_photos import attach_photo_url, resolve_player_photo
 from api.services.standings import get_standings
 from api.services.ttl_cache import CACHE
+from api.services import frame_cache
+from api.services.frame_cache import read_csv_cached
 
 app = FastAPI(title='NBA Prediction API', version='0.1.0')
 
@@ -190,6 +194,9 @@ class TeamPredictionRequest(BaseModel):
     model: Optional[str] = None
     include_player_projection: bool = _DEFAULT_INCLUDE_PLAYER_PROJECTION
     include_headlines: bool = True
+    # The web client asks for a fast probability-only response first, then the full payload.
+    # Only the full request is logged so one page view still writes one prediction-log row.
+    log_prediction: bool = True
 
 
 def _unwrap_estimator(model):
@@ -320,7 +327,7 @@ def _load_injuries_projection_frame():
     if not os.path.exists(source):
         return pd.DataFrame()
     try:
-        injuries = pd.read_csv(source)
+        injuries = read_csv_cached(source)
     except Exception:
         return pd.DataFrame()
     if injuries.empty:
@@ -363,7 +370,7 @@ def _team_name_from_id(team_id: int, fallback: str):
 def _load_processed_df():
     if not os.path.exists(PROCESSED_DATA_PATH):
         raise HTTPException(status_code=404, detail='Processed dataset not found')
-    df = pd.read_csv(PROCESSED_DATA_PATH)
+    df = read_csv_cached(PROCESSED_DATA_PATH)
     if df.empty:
         raise HTTPException(status_code=404, detail='Processed dataset is empty')
     if 'TEAM_ID' not in df.columns:
@@ -531,7 +538,7 @@ def _recent_player_form_lookup(team_id: int) -> Dict[int, Dict[str, float]]:
     if not os.path.exists(PLAYER_LOGS_PATH):
         return {}
     try:
-        logs = pd.read_csv(PLAYER_LOGS_PATH)
+        logs = read_csv_cached(PLAYER_LOGS_PATH)
     except Exception:
         return {}
     if logs.empty or 'PLAYER_ID' not in logs.columns:
@@ -609,7 +616,7 @@ def _player_projection_for_team(team_id: int, team_row: pd.Series, game_date=Non
             'projection_status': 'unavailable',
         }
 
-    players = pd.read_csv(players_path)
+    players = read_csv_cached(players_path)
     if 'TEAM_ID' in players.columns:
         players['TEAM_ID'] = pd.to_numeric(players['TEAM_ID'], errors='coerce')
         players = players[players['TEAM_ID'] == int(team_id)].copy()
@@ -753,7 +760,7 @@ def _latest_team_vegas_context(team_id: int):
     if not os.path.exists(PROCESSED_DATA_PATH):
         return {"VEGAS_IMPLIED_TEAM_TOTAL_10": 110.0}
     try:
-        df = pd.read_csv(PROCESSED_DATA_PATH)
+        df = read_csv_cached(PROCESSED_DATA_PATH)
     except Exception:
         return {"VEGAS_IMPLIED_TEAM_TOTAL_10": 110.0}
     if df.empty or "TEAM_ID" not in df.columns:
@@ -788,7 +795,7 @@ def _latest_opponent_context(opponent_team_id: Optional[int]):
     if opponent_team_id is None or not os.path.exists(PROCESSED_DATA_PATH):
         return fallback
     try:
-        df = pd.read_csv(PROCESSED_DATA_PATH)
+        df = read_csv_cached(PROCESSED_DATA_PATH)
     except Exception:
         return fallback
     required = {"TEAM_ID", "PTS", "REB", "AST"}
@@ -869,7 +876,12 @@ def _player_feature_frame_for_inference(
     player_id: int,
     team_id: int,
     opponent_team_id: Optional[int] = None,
+    context_cache: Optional[Dict[tuple, Dict[str, float]]] = None,
 ):
+    # Team / opponent context is identical for every player on a roster, so callers pass one
+    # dict per request and each context is computed once instead of once per player.
+    if context_cache is None:
+        context_cache = {}
     logs = player_logs[player_logs['PLAYER_ID'] == player_id].copy()
     if logs.empty:
         return None
@@ -912,9 +924,18 @@ def _player_feature_frame_for_inference(
         'PLAYER_ROLE_GUARD_SCORE': float(max(0.0, min(1.0, role_guard))),
         'PLAYER_ROLE_BIG_SCORE': float(max(0.0, min(1.0, role_big))),
     }
-    features.update(_latest_opponent_context(opponent_team_id))
-    features.update(_latest_team_vegas_context(team_id))
-    features.update(_team_absence_context(team_id, game_date=latest.get('GAME_DATE')))
+    opp_key = ('opponent', opponent_team_id)
+    if opp_key not in context_cache:
+        context_cache[opp_key] = _latest_opponent_context(opponent_team_id)
+    vegas_key = ('vegas', team_id)
+    if vegas_key not in context_cache:
+        context_cache[vegas_key] = _latest_team_vegas_context(team_id)
+    absence_key = ('absence', team_id, str(latest.get('GAME_DATE')))
+    if absence_key not in context_cache:
+        context_cache[absence_key] = _team_absence_context(team_id, game_date=latest.get('GAME_DATE'))
+    features.update(context_cache[opp_key])
+    features.update(context_cache[vegas_key])
+    features.update(context_cache[absence_key])
     features['OPP_VS_GUARD_AST_ALLOWED_30'] = float(features.get('OPP_DEF_AST_ALLOWED_30', 25.0))
     features['OPP_VS_BIG_REB_ALLOWED_30'] = float(features.get('OPP_DEF_REB_ALLOWED_30', 44.0))
     return features
@@ -935,7 +956,7 @@ def _opponent_adjustment_factors(opponent_team_id: Optional[int]):
     if not os.path.exists(PROCESSED_DATA_PATH):
         return {'points_factor': 1.0, 'rebounds_factor': 1.0, 'assists_factor': 1.0, 'source': 'missing_processed'}
     try:
-        df = pd.read_csv(PROCESSED_DATA_PATH)
+        df = read_csv_cached(PROCESSED_DATA_PATH)
     except Exception:
         return {'points_factor': 1.0, 'rebounds_factor': 1.0, 'assists_factor': 1.0, 'source': 'read_error'}
     home_col = 'HOME_TEAM' if 'HOME_TEAM' in df.columns else ('HOME_TEAM_ID' if 'HOME_TEAM_ID' in df.columns else None)
@@ -1136,7 +1157,7 @@ def _model_based_player_projection(team_id: int, game_date=None, opponent_team_i
     if (model is None and (minutes_model is None or rate_model is None)) or not feature_columns:
         return None
 
-    players = pd.read_csv(PLAYERS_RAW_PATH)
+    players = read_csv_cached(PLAYERS_RAW_PATH)
     if players.empty or 'TEAM_ID' not in players.columns:
         return None
     players['TEAM_ID'] = pd.to_numeric(players['TEAM_ID'], errors='coerce')
@@ -1153,7 +1174,7 @@ def _model_based_player_projection(team_id: int, game_date=None, opponent_team_i
     players['PLAYER_NAME'] = players.get('PLAYER_NAME', 'Unknown').astype(str)
     players['PLAYER_NAME_NORMALIZED'] = players['PLAYER_NAME'].apply(_normalize_player_name)
 
-    logs = pd.read_csv(PLAYER_LOGS_PATH)
+    logs = read_csv_cached(PLAYER_LOGS_PATH)
     if logs.empty or 'PLAYER_ID' not in logs.columns:
         return None
     logs['PLAYER_ID'] = pd.to_numeric(logs['PLAYER_ID'], errors='coerce')
@@ -1186,6 +1207,7 @@ def _model_based_player_projection(team_id: int, game_date=None, opponent_team_i
 
     rows = []
     meta = []
+    context_cache: Dict[tuple, Dict[str, float]] = {}
     for _, player in players.iterrows():
         player_id = int(player['PLAYER_ID'])
         features = _player_feature_frame_for_inference(
@@ -1193,6 +1215,7 @@ def _model_based_player_projection(team_id: int, game_date=None, opponent_team_i
             player_id,
             team_id,
             opponent_team_id=opponent_team_id,
+            context_cache=context_cache,
         )
         if not features:
             continue
@@ -1921,7 +1944,7 @@ def _historical_calibrated_halfwidth(model_choice: str, default_halfwidth: float
         return float(default_halfwidth), 0
     try:
         pred = _load_prediction_log_for_calibration()
-        actual = pd.read_csv(PROCESSED_DATA_PATH)
+        actual = read_csv_cached(PROCESSED_DATA_PATH)
     except Exception:
         return float(default_halfwidth), 0
     if pred.empty or actual.empty:
@@ -2312,6 +2335,118 @@ def predict_sample(model: Optional[str] = None):
     return predict_team(req)
 
 
+# --- Bounded, cached player projections and headlines -------------------------------------
+# POST /predict/team must always answer. Player projections and headlines run on a small pool
+# with a time budget; if the budget runs out the team probability is returned with a
+# "pending" projection block, and the finished result lands in the cache for the next request.
+PLAYER_PROJECTION_TIMEOUT_SECONDS = float(os.environ.get("PLAYER_PROJECTION_TIMEOUT_SECONDS", "15"))
+PLAYER_PROJECTION_CACHE_SECONDS = float(os.environ.get("PLAYER_PROJECTION_CACHE_SECONDS", "900"))
+HEADLINES_TIMEOUT_SECONDS = float(os.environ.get("HEADLINES_TIMEOUT_SECONDS", "7"))
+HEADLINES_CACHE_SECONDS = float(os.environ.get("HEADLINES_CACHE_SECONDS", "900"))
+_PROJECTION_POOL = ThreadPoolExecutor(
+    max_workers=max(1, int(os.environ.get("PLAYER_PROJECTION_WORKERS", "2"))),
+    thread_name_prefix="player-projection",
+)
+_HEADLINE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="headlines")
+_inflight_lock = threading.Lock()
+_inflight_projections: Dict[str, Future] = {}
+
+
+def _projection_cache_key(home_team_id: int, away_team_id: int, game_id: str, game_date) -> str:
+    version = frame_cache.data_signature(
+        PLAYERS_RAW_PATH, PLAYER_LOGS_PATH, PROCESSED_DATA_PATH, INJURIES_LATEST_PATH, INJURIES_RAW_PATH,
+    )
+    return f"projection:{game_id}:{home_team_id}:{away_team_id}:{game_date}:{id(player_projection_artifact)}:{version}"
+
+
+def _compute_projected_player_performance(home_team_id, away_team_id, home_row, away_row, game_date):
+    return {
+        'home': _merged_player_projection_for_team(
+            home_team_id, home_row, game_date=game_date, opponent_team_id=away_team_id,
+        ),
+        'away': _merged_player_projection_for_team(
+            away_team_id, away_row, game_date=game_date, opponent_team_id=home_team_id,
+        ),
+    }
+
+
+def _projection_placeholder(status: str, note: str):
+    block = {
+        'players': [],
+        'projection_status': status,
+        'projection_method': 'Player projections were not included in this response.',
+        'coverage_note': note,
+        'player_model_loaded': player_projection_artifact is not None,
+    }
+    return {'home': dict(block), 'away': dict(block)}
+
+
+def _projected_player_performance(home_team_id, away_team_id, home_row, away_row, game_id, game_date):
+    """Return (payload, status) where status is ready | pending | error. Never blocks past the budget."""
+    key = _projection_cache_key(home_team_id, away_team_id, game_id, game_date)
+    cached = CACHE.get(key)
+    if cached is not None:
+        return cached, 'ready'
+
+    with _inflight_lock:
+        future = _inflight_projections.get(key)
+        if future is None:
+            future = _PROJECTION_POOL.submit(
+                _compute_projected_player_performance,
+                home_team_id, away_team_id, home_row, away_row, game_date,
+            )
+            _inflight_projections[key] = future
+
+            def _finish(done: Future, cache_key=key):
+                with _inflight_lock:
+                    _inflight_projections.pop(cache_key, None)
+                if not done.cancelled() and done.exception() is None:
+                    CACHE.set(cache_key, done.result(), PLAYER_PROJECTION_CACHE_SECONDS)
+
+            future.add_done_callback(_finish)
+
+    try:
+        return future.result(timeout=PLAYER_PROJECTION_TIMEOUT_SECONDS), 'ready'
+    except FuturesTimeoutError:
+        return _projection_placeholder(
+            'pending',
+            'Player projections are still being computed. Retry in a few seconds.',
+        ), 'pending'
+    except Exception as exc:
+        print(f"Warning: player projection failed: {exc!r}", flush=True)
+        return _projection_placeholder('error', 'Player projections are unavailable right now.'), 'error'
+
+
+def _headlines_key(home_name: str, away_name: str) -> str:
+    return f"headlines:{away_name}@{home_name}"
+
+
+def _start_headlines(home_name: str, away_name: str):
+    """Cached list, or a Future for the RSS fetch so it overlaps the projection work."""
+    cached = CACHE.get(_headlines_key(home_name, away_name))
+    if cached is not None:
+        return cached
+    return _HEADLINE_POOL.submit(_fetch_game_headlines, home_name, away_name, 5)
+
+
+def _finish_headlines(handle, home_name: str, away_name: str):
+    if not isinstance(handle, Future):
+        return handle
+    key = _headlines_key(home_name, away_name)
+
+    def _store(done: Future):
+        if not done.cancelled() and done.exception() is None:
+            items = done.result()
+            CACHE.set(key, items, HEADLINES_CACHE_SECONDS if items else 120)
+
+    handle.add_done_callback(_store)
+    try:
+        return handle.result(timeout=HEADLINES_TIMEOUT_SECONDS)
+    except Exception:
+        # Timed out or failed: answer without headlines; a late success still fills the cache.
+        return []
+
+
 @app.post('/predict/team')
 def predict_team(request: TeamPredictionRequest):
     if request.home_team_id == request.away_team_id:
@@ -2423,26 +2558,24 @@ def predict_team(request: TeamPredictionRequest):
         },
     }
 
-    if request.include_player_projection:
-        selected_game_date = upcoming_game.get('GAME_DATE')
-        response['projected_player_performance'] = {
-            'home': _merged_player_projection_for_team(
-                request.home_team_id,
-                home_row,
-                game_date=selected_game_date,
-                opponent_team_id=request.away_team_id,
-            ),
-            'away': _merged_player_projection_for_team(
-                request.away_team_id,
-                away_row,
-                game_date=selected_game_date,
-                opponent_team_id=request.home_team_id,
-            ),
-        }
-
     home_name = response["game"].get("home_team_name", "")
     away_name = response["game"].get("away_team_name", "")
-    headlines = _fetch_game_headlines(home_name, away_name, max_items=5) if request.include_headlines else []
+    # Start headlines first so the network fetch overlaps the projection CPU work.
+    headlines_handle = _start_headlines(home_name, away_name) if request.include_headlines else []
+
+    if request.include_player_projection:
+        projections, projection_status = _projected_player_performance(
+            request.home_team_id,
+            request.away_team_id,
+            home_row,
+            away_row,
+            resolved_game_id,
+            upcoming_game.get('GAME_DATE'),
+        )
+        response['projected_player_performance'] = projections
+        response['projection_status'] = projection_status
+
+    headlines = _finish_headlines(headlines_handle, home_name, away_name)
     top_rec = _top_stat_recommendation(response.get("projected_player_performance", {}))
     if top_rec and (availability_status.get("is_stale") or availability_status.get("is_empty")):
         prior = float(top_rec.get("confidence_pct", 0.0))
@@ -2462,6 +2595,9 @@ def predict_team(request: TeamPredictionRequest):
             model_spread_std=float(probability_report.get("model_spread_std", 0.0)),
         ),
     }
+
+    if not request.log_prediction:
+        return response
 
     prediction_store.append_prediction({
         "predicted_at_utc": datetime.now(timezone.utc).isoformat(),

@@ -2672,3 +2672,15 @@ select {
     animation: none;
   }
 }
+
+/* Error / pending notice with an inline Retry action (game page). */
+.status-with-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.status-with-action p {
+  margin: 0;
+}

@@ -110,6 +110,8 @@ export interface TeamPredictionRequest {
   model?: ModelChoice
   include_player_projection?: boolean
   include_headlines?: boolean
+  /** false on the fast probability-only request so one page view logs one prediction. */
+  log_prediction?: boolean
 }
 
 export interface ProbabilityReport {
@@ -170,6 +172,8 @@ export interface TeamProjectionBlock {
   /** API may return a string or a nested object (e.g. absence_redistribution). */
   context_adjustment?: string | Record<string, unknown>
   coverage_note?: string
+  /** player_model | degraded_heuristic | unavailable | pending | error */
+  projection_status?: string
 }
 
 export interface ConfidenceDriver {
@@ -237,6 +241,8 @@ export interface TeamPredictionResponse {
     home?: TeamProjectionBlock
     away?: TeamProjectionBlock
   }
+  /** ready | pending (server time budget hit; retry shortly) | error. Absent on older APIs. */
+  projection_status?: 'ready' | 'pending' | 'error'
   advisory?: Advisory
   data_quality?: {
     alerts?: {
