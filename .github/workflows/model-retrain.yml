@@ -157,16 +157,41 @@ jobs:
                   trained_at = trained_at.replace(tzinfo=timezone.utc)
               if trained_at is None or trained_at < started:
                   problems.append(f"champion {meta.get('champion_model_name')} was not trained in this run (trained_at={meta.get('trained_at')})")
+              # Leak-free game models (scripts/model_promotion.py) pick the champion against the baseline on the
+              # same time-based holdout. Scores from different holdouts are not comparable, so the incumbent's
+              # score only applies when it was measured on the same split.
+              if meta.get("kind") != "game_win_probability" or meta.get("leak_free") is not True:
+                  problems.append(f"champion {meta.get('champion_model_name')} is not a leak-free game model")
+              baseline_score = meta.get("baseline_score")
+              if baseline_score is None:
+                  problems.append("champion meta has no baseline_score (same-holdout baseline comparison missing)")
+              elif meta.get("champion_model_name") != "logistic_baseline" and float(meta["score"]) > float(baseline_score) - min_improvement:
+                  problems.append(
+                      f"champion score {float(meta['score']):.6f} does not beat the baseline "
+                      f"{float(baseline_score):.6f} by {min_improvement:.6f} on the same holdout"
+                  )
+              reference = (meta.get("holdout_reference") or {}).get("home_rate") or {}
+              holdout = meta.get("holdout") or {}
+              if reference.get("log_loss") is not None and holdout.get("log_loss") is not None:
+                  if float(holdout["log_loss"]) >= float(reference["log_loss"]):
+                      problems.append(
+                          f"champion holdout log loss {float(holdout['log_loss']):.4f} does not beat the "
+                          f"home-win-rate prior {float(reference['log_loss']):.4f}"
+                      )
               incumbent_score = incumbent.get("score")
-              if incumbent_score is not None:
-                  # model_promotion.py also promotes when the incumbent's source pickle is missing locally,
-                  # so re-apply its score threshold against the incumbent snapshot taken before the run.
+              same_split = incumbent.get("split_id") is not None and incumbent.get("split_id") == meta.get("split_id")
+              if incumbent_score is not None and same_split:
                   required = float(incumbent_score) - min_improvement
                   if float(meta["score"]) > required:
                       problems.append(
                           f"champion score {float(meta['score']):.6f} does not beat incumbent "
-                          f"{float(incumbent_score):.6f} by {min_improvement:.6f}"
+                          f"{float(incumbent_score):.6f} by {min_improvement:.6f} on the same holdout"
                       )
+              elif incumbent_score is not None:
+                  warnings.append(
+                      f"incumbent score {float(incumbent_score):.6f} is from a different holdout "
+                      f"(split {incumbent.get('split_id')} vs {meta.get('split_id')}); compared against the baseline instead"
+                  )
           if not os.path.exists("models/champion_team_model.pkl"):
               problems.append("models/champion_team_model.pkl missing")
 
