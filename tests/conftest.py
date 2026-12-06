@@ -20,8 +20,11 @@ def api(monkeypatch):
     import api.main as main
     from api.services import frame_cache
 
+    from api.services import access
+
     frame_cache.clear()
     main.CACHE._store.clear()
+    access.PREDICT_LIMITER.reset()
 
     # The checked-in schedule is a dated snapshot; drop the "today or later" cut so tests
     # keep working after those dates pass.

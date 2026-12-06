@@ -19,9 +19,9 @@ export default function TeamLogo({
   className?: string
 }) {
   const meta = getTeamMeta(abbr || teamId, name)
-  const sources = teamLogoUrls(meta)
-  const [idx, setIdx] = useState(0)
   const px = SIZE_PX[size]
+  const sources = teamLogoUrls(meta, px)
+  const [idx, setIdx] = useState(0)
   const exhausted = idx >= sources.length
 
   if (exhausted) {

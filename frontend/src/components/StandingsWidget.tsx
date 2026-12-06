@@ -115,12 +115,22 @@ export default function StandingsWidget({ rows }: { rows?: StandingRow[] }) {
           <table className="standings-table">
             <thead>
               <tr>
-                <th className="col-rank" />
-                <th className="col-team">{confLabel}</th>
-                <th className="col-stat">W</th>
-                <th className="col-stat">L</th>
-                <th className="col-pct">PCT</th>
-                <th className="col-gb">GB</th>
+                <th className="col-rank" scope="col">
+                  <span className="sr-only">Rank</span>
+                </th>
+                <th className="col-team" scope="col">{confLabel}</th>
+                <th className="col-stat" scope="col">
+                  <abbr title="Wins">W</abbr>
+                </th>
+                <th className="col-stat" scope="col">
+                  <abbr title="Losses">L</abbr>
+                </th>
+                <th className="col-pct" scope="col">
+                  <abbr title="Win percentage">PCT</abbr>
+                </th>
+                <th className="col-gb" scope="col">
+                  <abbr title="Games behind">GB</abbr>
+                </th>
               </tr>
             </thead>
             <tbody>
