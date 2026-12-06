@@ -374,7 +374,9 @@ def align_to_win_probability(projections: dict, home_prob: float) -> dict:
 
     The combined total stays the sum of the player projections; only the home/away split
     moves (each team's player points are rescaled), and each team box is then rebuilt and
-    re-checked. The favourite therefore always has the higher projected score.
+    re-checked. The favourite therefore always has the higher projected score. When the split
+    would push a team outside [POINTS_MIN, POINTS_MAX] (a high combined total with a wide
+    margin), both teams shift by the same amount, so the margin is kept and the range holds.
     """
     out = copy.deepcopy(projections)
     home, away = out.get("home") or {}, out.get("away") or {}
@@ -386,6 +388,8 @@ def align_to_win_probability(projections: dict, home_prob: float) -> dict:
         total += 1
     home_pts = (total + margin) // 2
     away_pts = total - home_pts
+    shift = max(0, max(home_pts, away_pts) - int(POINTS_MAX)) - max(0, int(POINTS_MIN) - min(home_pts, away_pts))
+    home_pts, away_pts = home_pts - shift, away_pts - shift
     for block, target in ((home, home_pts), (away, away_pts)):
         active = [p for p in block["players"] if _f(p.get("projected_minutes")) > 0.0]
         _set_total(active, "projected_points", float(target))

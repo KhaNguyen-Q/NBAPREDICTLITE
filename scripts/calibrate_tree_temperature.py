@@ -48,6 +48,8 @@ def main():
     _, test_df, split_desc = time_aware_train_test_split(df, date_col="GAME_DATE", test_size=0.2)
     test_df = test_df.dropna(subset=["WIN"]).copy()
     tree = joblib.load(TREE_PATH)
+    if isinstance(tree, dict) and tree.get("kind") == "game_win_probability":
+        raise SystemExit("xgb_tree_model.pkl is a calibrated game model (see scripts/game_training.py); no temperature needed")
     feats = list(tree.feature_names_in_)
     X = test_df[feats].fillna(0)
     y = test_df["WIN"].astype(int).to_numpy()

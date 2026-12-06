@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
@@ -35,6 +36,7 @@ from api.services.standings import get_standings
 from api.services.ttl_cache import CACHE
 from api.services import frame_cache
 from api.services import projection_math
+from api.services import game_model
 from api.services import roster_store
 from api.services.access import can_see_diagnostics, enforce_predict_rate_limit, require_diagnostics
 from api.services.frame_cache import read_csv_cached
@@ -176,6 +178,33 @@ def _load_tree_temperature():
     return temperature if temperature > 0 else None
 
 
+TEAM_MODEL_LOGGER = logging.getLogger("court_line.team_models")
+_LEGACY_IDENTIFIER_COLUMNS = ('GAME_ID', 'SEASON_ID', 'TEAM_ID', 'HOME_TEAM', 'AWAY_TEAM')
+
+
+def _checked_team_model(name: str, model):
+    """Serve-time leakage guard: a game model whose features fail the guard is not served at all."""
+    if model is None:
+        return None
+    if game_model.is_game_model(model):
+        problems = game_model.leakage_problems(model.get('feature_columns') or [])
+        if problems:
+            TEAM_MODEL_LOGGER.error("team model %s refused: leaky features %s", name, problems)
+            return None
+        TEAM_MODEL_LOGGER.warning(
+            "team model %s: %s (%s), %d features, leakage guard passed",
+            name, model.get('model_name'), game_model.ARTIFACT_KIND, len(model.get('feature_columns') or []),
+        )
+        return model
+    names, _ = _estimator_feature_names(model)
+    leaked = [n for n in names if n in _LEGACY_IDENTIFIER_COLUMNS]
+    TEAM_MODEL_LOGGER.warning(
+        "team model %s is a legacy team-row model (%d features%s); identifier inputs are neutralized until a retrain",
+        name, len(names), f", identifiers: {leaked}" if leaked else "",
+    )
+    return model
+
+
 def _load_models():
     """(Re)load model artifacts from disk into the module globals read by request handlers."""
     global baseline_model, tree_model, champion_model, player_projection_artifact
@@ -187,6 +216,9 @@ def _load_models():
     champion_model = _load_pickle(CHAMPION_MODEL_PATH)
     player_projection_artifact = _load_pickle(PLAYER_MODEL_PATH) if LOAD_PLAYER_MODEL else None
     tree_probability_temperature = _load_tree_temperature()
+    baseline_model = _checked_team_model('baseline', baseline_model)
+    tree_model = _checked_team_model('tree', tree_model)
+    champion_model = _checked_team_model('champion', champion_model)
 
     if _DEFAULT_TEAM_MODEL_ENV in {"baseline", "tree", "champion"}:
         DEFAULT_TEAM_MODEL = _DEFAULT_TEAM_MODEL_ENV
@@ -1955,19 +1987,8 @@ def _team_probability_interval(home_prob: float, request, resolved_game_id: str)
             away_row = _inference_team_row(inference_df, resolved_game_id, request.away_team_id)
             if home_row is None or away_row is None:
                 continue
-            hf = _model_features_from_team_row(
-                model=alt_model, team_row=home_row, team_id=request.home_team_id,
-                home_team_id=request.home_team_id, away_team_id=request.away_team_id, is_home=True
-            )
-            af = _model_features_from_team_row(
-                model=alt_model, team_row=away_row, team_id=request.away_team_id,
-                home_team_id=request.home_team_id, away_team_id=request.away_team_id, is_home=False
-            )
-            h = float(_predict_from_features(alt, hf)['probability'])
-            a = float(_predict_from_features(alt, af)['probability'])
-            den = h + a
-            if den > 0:
-                candidates.append(float(h / den))
+            alt_scored = _score_matchup(alt, alt_model, home_row, away_row, request.home_team_id, request.away_team_id)
+            candidates.append(float(alt_scored['home_prob']))
         except Exception:
             continue
     spread = float(np.std(candidates)) if len(candidates) > 1 else 0.03
@@ -2502,6 +2523,66 @@ def _finish_headlines(handle, home_name: str, away_name: str):
         return []
 
 
+def _score_matchup(model_choice: str, model, home_row, away_row, home_team_id: int, away_team_id: int) -> dict:
+    """P(home win) for one game, from either model generation.
+
+    Game models (kind=game_win_probability) score the game once from home-minus-away features and are
+    calibrated, so away = 1 - home. Legacy team-row models score each team separately and the two
+    estimates are renormalized; they stay supported until the retrain publishes game models.
+    """
+    injury_home = _current_team_injury_impact(home_team_id)
+    injury_away = _current_team_injury_impact(away_team_id)
+    if game_model.is_game_model(model):
+        columns = game_model.assert_leak_free(model['feature_columns'], context=f"{model_choice} at serve time")
+        features = game_model.game_features_from_rows(home_row, away_row, columns)
+        X = pd.DataFrame([features])
+        raw = float(game_model.raw_probability(model, X)[0])
+        home_prob = float(np.clip(game_model.predict_home_win(model, X)[0], 1e-4, 1 - 1e-4))
+        calibration = model.get('calibration') or {}
+        return {
+            'home_prob': home_prob, 'away_prob': 1.0 - home_prob, 'raw_home': raw, 'raw_away': 1.0 - raw,
+            'method': 'single_game_model', 'features': features,
+            'calibration': {'method': calibration.get('method'), 'split': (model.get('split') or {}).get('calibration')},
+            'note': (
+                f"One {calibration.get('method', 'uncalibrated')}-calibrated home-win probability from "
+                f"{model.get('model_name')} on home-minus-away form and each side's rest; away = 1 - home."
+            ),
+            'injury_home': injury_home, 'injury_away': injury_away,
+        }
+    home_features = _model_features_from_team_row(
+        model=model, team_row=home_row, team_id=home_team_id,
+        home_team_id=home_team_id, away_team_id=away_team_id, is_home=True,
+    )
+    away_features = _model_features_from_team_row(
+        model=model, team_row=away_row, team_id=away_team_id,
+        home_team_id=home_team_id, away_team_id=away_team_id, is_home=False,
+    )
+    home_raw = float(_predict_from_features(model_choice, home_features)['probability'])
+    away_raw = float(_predict_from_features(model_choice, away_features)['probability'])
+    normalizer = home_raw + away_raw
+    home_prob = home_raw / normalizer if normalizer > 0 else home_raw
+    return {
+        'home_prob': home_prob, 'away_prob': 1.0 - home_prob, 'raw_home': home_raw, 'raw_away': away_raw,
+        'method': 'normalized_team_models', 'home_features': home_features, 'away_features': away_features,
+        'note': 'Normalized from independent team-win estimates to enforce home+away=1.0 (legacy team-row model).',
+        'injury_home': injury_home, 'injury_away': injury_away,
+    }
+
+
+def _matchup_explanation(model_choice: str, model, scored: dict, top_n: int = 10):
+    """(home, away) explanation blocks. For a game model the away block mirrors the home one."""
+    if scored['method'] == 'single_game_model':
+        try:
+            home = game_model.explain(model, scored['features'], top_n=top_n)
+        except Exception as exc:
+            home = {'available': False, 'detail': f'Explanation failed: {exc}'}
+        return home, game_model.mirror_explanation(home)
+    return (
+        _prediction_explanation(model_choice, model, scored['home_features'], top_n=top_n),
+        _prediction_explanation(model_choice, model, scored['away_features'], top_n=top_n),
+    )
+
+
 @app.post('/predict/team', dependencies=[Depends(enforce_predict_rate_limit)])
 def predict_team(request: TeamPredictionRequest):
     if request.home_team_id == request.away_team_id:
@@ -2528,32 +2609,8 @@ def predict_team(request: TeamPredictionRequest):
             ),
         )
 
-    home_features = _model_features_from_team_row(
-        model=model,
-        team_row=home_row,
-        team_id=request.home_team_id,
-        home_team_id=request.home_team_id,
-        away_team_id=request.away_team_id,
-        is_home=True
-    )
-    away_features = _model_features_from_team_row(
-        model=model,
-        team_row=away_row,
-        team_id=request.away_team_id,
-        home_team_id=request.home_team_id,
-        away_team_id=request.away_team_id,
-        is_home=False
-    )
-
-    home_raw = float(_predict_from_features(model_choice, home_features)['probability'])
-    away_raw = float(_predict_from_features(model_choice, away_features)['probability'])
-    normalizer = home_raw + away_raw
-    if normalizer <= 0:
-        home_prob = home_raw
-        away_prob = 1.0 - home_prob
-    else:
-        home_prob = home_raw / normalizer
-        away_prob = away_raw / normalizer
+    scored = _score_matchup(model_choice, model, home_row, away_row, request.home_team_id, request.away_team_id)
+    home_prob, away_prob = scored['home_prob'], scored['away_prob']
 
     probability_report = {
         'model': model_choice,
@@ -2561,13 +2618,15 @@ def predict_team(request: TeamPredictionRequest):
         'away_win_probability': round(away_prob, 6),
         'home_fair_moneyline': _american_price_from_probability(home_prob),
         'away_fair_moneyline': _american_price_from_probability(away_prob),
-        'raw_home_probability': round(home_raw, 6),
-        'raw_away_probability': round(away_raw, 6),
-        'calculation_note': 'Normalized from independent team-win estimates to enforce home+away=1.0.',
+        'raw_home_probability': round(scored['raw_home'], 6),
+        'raw_away_probability': round(scored['raw_away'], 6),
+        'probability_method': scored['method'],
+        'calculation_note': scored['note'],
     }
+    if scored.get('calibration'):
+        probability_report['calibration'] = scored['calibration']
     probability_report.update(_team_probability_interval(home_prob, request, resolved_game_id))
-    explain_home = _prediction_explanation(model_choice, model, home_features, top_n=10)
-    explain_away = _prediction_explanation(model_choice, model, away_features, top_n=10)
+    explain_home, explain_away = _matchup_explanation(model_choice, model, scored)
     monitoring_payload = _load_monitoring_report()
     schedule_source = _load_schedule_source_status()
 
@@ -2594,7 +2653,7 @@ def predict_team(request: TeamPredictionRequest):
                 'reb_last10': _safe_float(home_row.get('reb_last10', 0.0)),
                 'ast_last10': _safe_float(home_row.get('ast_last10', 0.0)),
                 'rest_days': _safe_float(home_row.get('REST_DAYS', 0.0)),
-                'injury_impact': _safe_float(home_features.get('INJURY_IMPACT', 0.0)),
+                'injury_impact': _safe_float(scored['injury_home']),
                 'fatigue_index': _safe_float(home_row.get('fatigue_index', 0.0)),
             },
             'away': {
@@ -2602,7 +2661,7 @@ def predict_team(request: TeamPredictionRequest):
                 'reb_last10': _safe_float(away_row.get('reb_last10', 0.0)),
                 'ast_last10': _safe_float(away_row.get('ast_last10', 0.0)),
                 'rest_days': _safe_float(away_row.get('REST_DAYS', 0.0)),
-                'injury_impact': _safe_float(away_features.get('INJURY_IMPACT', 0.0)),
+                'injury_impact': _safe_float(scored['injury_away']),
                 'fatigue_index': _safe_float(away_row.get('fatigue_index', 0.0)),
             }
         },

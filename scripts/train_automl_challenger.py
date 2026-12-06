@@ -1,8 +1,8 @@
+"""AutoML challenger: pick the best of a few compact game models by walk-forward CV, then fit it the
+same way as every other team model (train -> Platt calibration -> holdout; scripts/game_training.py)."""
 import os
 import sys
-from copy import deepcopy
 
-import joblib
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier
@@ -21,70 +21,33 @@ ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
-from scripts.model_utils import (
-    classification_metrics,
-    leakage_safe_team_features,
-    rolling_time_splits,
-    time_aware_train_test_split,
-    write_registry_entry,
-)
+from api.services.game_model import game_feature_columns  # noqa: E402
+from scripts.game_training import load_game_rows, rolling_cv, time_split, train_and_register  # noqa: E402
 
-
-PROCESSED_PATH = "data/processed/games_with_features.csv"
 MODEL_PATH = "models/automl_challenger.pkl"
 
 
-def load_data(path=PROCESSED_PATH):
-    if not os.path.exists(path):
-        raise FileNotFoundError(f"Processed dataset not found: {path}")
-    df = pd.read_csv(path)
-    if df.empty:
-        raise ValueError("Processed dataset is empty.")
-    if "WIN" not in df.columns:
-        raise ValueError("Processed dataset must contain WIN label.")
-    df = df.dropna(subset=["WIN"]).copy()
-    if df["WIN"].nunique() < 2:
-        raise ValueError("WIN label must contain both classes for training.")
-    return df
-
-
 def candidate_models():
-    # Prefer compact models only — unconstrained RF (~94MB) is excluded by design.
     candidates = {
         "logreg_l2": Pipeline([
             ("imputer", SimpleImputer(strategy="median")),
             ("scaler", StandardScaler()),
-            ("model", LogisticRegression(max_iter=4000, C=1.0, random_state=42)),
+            ("model", LogisticRegression(max_iter=4000, C=0.1, random_state=42)),
         ]),
         "histgbdt": Pipeline([
             ("imputer", SimpleImputer(strategy="median")),
             ("model", HistGradientBoostingClassifier(
-                max_depth=5,
-                learning_rate=0.05,
-                max_iter=200,
-                min_samples_leaf=20,
-                l2_regularization=0.1,
-                early_stopping=True,
-                validation_fraction=0.1,
-                n_iter_no_change=20,
+                max_depth=3, learning_rate=0.04, max_iter=250, min_samples_leaf=40, l2_regularization=1.0,
                 random_state=42,
             )),
         ]),
     }
     if HAS_XGB:
-        candidates["xgb_default"] = Pipeline([
+        candidates["xgb_compact"] = Pipeline([
             ("imputer", SimpleImputer(strategy="median")),
             ("model", XGBClassifier(
-                n_estimators=200,
-                max_depth=4,
-                learning_rate=0.05,
-                subsample=0.9,
-                colsample_bytree=0.9,
-                min_child_weight=5,
-                reg_lambda=1.0,
-                eval_metric="logloss",
-                n_jobs=1,
-                random_state=42,
+                n_estimators=200, max_depth=2, learning_rate=0.05, subsample=0.8, colsample_bytree=0.8,
+                min_child_weight=20, reg_lambda=2.0, eval_metric="logloss", n_jobs=1, random_state=42,
             )),
         ])
     return candidates
@@ -95,121 +58,27 @@ def score_for_ranking(metric: dict) -> float:
     return float(metric["log_loss"]) + 0.6 * float(metric["brier_score"])
 
 
-def data_has_values(series: pd.Series) -> bool:
-    return series.notna().any()
-
-
-def run_automl_challenger():
-    df = load_data()
-    numeric_features = leakage_safe_team_features(df)
-    if not numeric_features:
-        raise ValueError("No numeric features available for AutoML challenger.")
-    numeric_features = [c for c in numeric_features if data_has_values(df[c])]
-    if not numeric_features:
-        raise ValueError("No non-empty numeric features available for AutoML challenger.")
-    dropped_numeric = [c for c in df.select_dtypes(include=[np.number]).columns if c not in numeric_features and c != "WIN"]
-    if dropped_numeric:
-        print(f"Leakage guard removed {len(dropped_numeric)} numeric columns.")
-
-    data = df[numeric_features + ["WIN"] + ([ "GAME_DATE"] if "GAME_DATE" in df.columns else [])].dropna(subset=["WIN"]).copy()
-    X_all = data[numeric_features]
-    y_all = data["WIN"].astype(int)
-    candidates = candidate_models()
-
-    folds = rolling_time_splits(data, date_col="GAME_DATE", n_splits=4, min_train_dates=20)
-    if not folds:
-        train_df, test_df, desc = time_aware_train_test_split(data, date_col="GAME_DATE", test_size=0.2)
-        folds = [(train_df.index.to_numpy(), test_df.index.to_numpy(), desc)]
-
+def run_automl_challenger(rows=None):
+    rows = load_game_rows() if rows is None else rows
+    split = time_split(rows)
+    pre_test = pd.concat([split["train"], split["calibration"]])
+    columns = game_feature_columns()
     leaderboard = []
-    for name, model in candidates.items():
-        fold_metrics = []
-        for train_idx, test_idx, fold_label in folds:
-            X_train = X_all.loc[train_idx]
-            y_train = y_all.loc[train_idx]
-            X_test = X_all.loc[test_idx]
-            y_test = y_all.loc[test_idx]
-            if y_train.nunique() < 2 or y_test.nunique() < 2:
-                continue
-            est = deepcopy(model)
-            est.fit(X_train, y_train)
-            y_pred = est.predict(X_test)
-            y_score = est.predict_proba(X_test)[:, 1]
-            m = classification_metrics(y_test, y_pred, y_score)
-            m["fold"] = fold_label
-            fold_metrics.append(m)
-        if not fold_metrics:
+    for name, estimator in candidate_models().items():
+        folds = rolling_cv(estimator, columns, pre_test)
+        if not folds:
             continue
-        avg = {
-            "accuracy": float(np.mean([m["accuracy"] for m in fold_metrics])),
-            "roc_auc": float(np.nanmean([m["roc_auc"] for m in fold_metrics])),
-            "log_loss": float(np.mean([m["log_loss"] for m in fold_metrics])),
-            "brier_score": float(np.mean([m["brier_score"] for m in fold_metrics])),
-        }
-        leaderboard.append({
-            "model_name": name,
-            "avg_metrics": avg,
-            "score": score_for_ranking(avg),
-            "fold_metrics": fold_metrics,
-        })
-        print(f"[{name}] avg log_loss={avg['log_loss']:.4f}, brier={avg['brier_score']:.4f}, auc={avg['roc_auc']:.4f}")
-
+        avg = {k: float(np.nanmean([f[k] for f in folds])) for k in ("accuracy", "roc_auc", "log_loss", "brier_score")}
+        leaderboard.append({"model_name": name, "avg_metrics": avg, "score": score_for_ranking(avg)})
+        print(f"[automl {name}] walk-forward log_loss={avg['log_loss']:.4f} brier={avg['brier_score']:.4f} auc={avg['roc_auc']:.4f}")
     if not leaderboard:
         raise RuntimeError("No valid AutoML challenger candidates were trainable.")
-
-    leaderboard = sorted(leaderboard, key=lambda x: x["score"])
-    winner = leaderboard[0]
-    winner_name = winner["model_name"]
-    print(f"AutoML winner: {winner_name}")
-
-    train_df, test_df, split_desc = time_aware_train_test_split(data, date_col="GAME_DATE", test_size=0.2)
-    X_train = train_df[numeric_features]
-    y_train = train_df["WIN"].astype(int)
-    X_test = test_df[numeric_features]
-    y_test = test_df["WIN"].astype(int)
-
-    final_model = deepcopy(candidates[winner_name])
-    final_model.fit(X_train, y_train)
-    y_pred = final_model.predict(X_test)
-    y_score = final_model.predict_proba(X_test)[:, 1]
-    holdout = classification_metrics(y_test, y_pred, y_score)
-
-    artifact = {
-        "model": final_model,
-        "model_name": winner_name,
-        "feature_columns": numeric_features,
-        "leaderboard": leaderboard,
-        "holdout_metrics": holdout,
-        "trained_at": pd.Timestamp.utcnow().isoformat(),
-    }
-    os.makedirs(os.path.dirname(MODEL_PATH), exist_ok=True)
-    joblib.dump(artifact, MODEL_PATH, compress=3)
-    model_mb = os.path.getsize(MODEL_PATH) / (1024 * 1024)
-    print(f"Saved AutoML challenger model to {MODEL_PATH} ({model_mb:.2f} MB)")
-
-    registry_path = write_registry_entry(
-        model_name="automl_challenger",
-        model_path=MODEL_PATH,
-        task_type="team_classification",
-        dataset_path=PROCESSED_PATH,
-        feature_columns=numeric_features,
-        metrics={
-            "winner": winner_name,
-            "winner_holdout": holdout,
-            "leaderboard": leaderboard,
-            "artifact_size_mb": round(model_mb, 3),
-        },
-        split_description=split_desc,
-        extra={
-            "candidate_count": len(candidates),
-            "xgboost_available": HAS_XGB,
-            "train_rows": int(len(X_train)),
-            "test_rows": int(len(X_test)),
-            "artifact_size_mb": round(model_mb, 3),
-            "excluded_candidates": ["rf_400"],
-        },
-    )
-    print(f"Wrote registry entry to {registry_path}")
+    leaderboard.sort(key=lambda item: item["score"])
+    winner = leaderboard[0]["model_name"]
+    print(f"AutoML winner: {winner}")
+    return train_and_register(f"automl_{winner}", candidate_models()[winner], columns, MODEL_PATH,
+                              "automl_challenger", rows=rows,
+                              extra_metrics={"winner": winner, "leaderboard": leaderboard})
 
 
 if __name__ == "__main__":

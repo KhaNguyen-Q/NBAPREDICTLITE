@@ -12,6 +12,18 @@ const KNOWN: Record<string, string> = {
   fg_pct_last10: 'FG% (last 10)',
   ft_pct_last10: 'FT% (last 10)',
   min_last10: 'Minutes (last 10)',
+  plus_minus_last10: 'Point margin (last 10)',
+  plus_minus_last5: 'Point margin (last 5)',
+  pts_last5: 'Points (last 5)',
+  reb_last5: 'Rebounds (last 5)',
+  ast_last5: 'Assists (last 5)',
+  fg3_pct_last5: '3PT% (last 5)',
+  fg_pct_last5: 'FG% (last 5)',
+  ft_pct_last5: 'FT% (last 5)',
+  win_streak: 'Win streak',
+  back_to_back: 'Back-to-back',
+  travel_distance: 'Travel distance',
+  timezone_shift: 'Time-zone shift',
   rest_days: 'Rest days',
   injury_impact: 'Injury impact',
   fatigue_index: 'Fatigue',
@@ -64,6 +76,10 @@ export function humanizeKey(raw: unknown, fallback = 'Item'): string {
   if (KNOWN[text]) return KNOWN[text]
   const lower = text.toLowerCase()
   if (KNOWN[lower]) return KNOWN[lower]
+  // Game-model inputs: "<feature>_diff" is home minus away; "home_<feature>" / "away_<feature>" is one side.
+  if (lower.endsWith('_diff')) return `${humanizeKey(lower.slice(0, -5), fallback)} edge (home − away)`
+  const side = /^(home|away)_(.+)$/.exec(lower)
+  if (side && KNOWN[side[2]]) return `${side[1] === 'home' ? 'Home' : 'Away'} ${KNOWN[side[2]].toLowerCase()}`
 
   const spaced = text
     .replace(/([a-z])([A-Z])/g, '$1 $2')

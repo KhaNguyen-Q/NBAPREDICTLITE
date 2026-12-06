@@ -266,6 +266,37 @@ Rest days and form windows (`scripts/build_features.py`, `scripts/build_inferenc
 
 The regenerated CSVs are not committed. R2 is the source of truth for data, and the checked-in copies are only the cold-start seed.
 
+### 13. Team win-probability models (leak-free)
+
+The team models score each game once. Before 2026-12, each team row was scored separately and the two results were renormalized. Those models also learned `GAME_ID` and `SEASON_ID`, which order games in time, and same-game identifiers such as `HOME`/`IS_AWAY`. Their reported holdout (log loss 0.659, Brier 0.233, accuracy 0.605, AUC 0.647) therefore did not measure real skill.
+
+- **Rows and inputs** (`api/services/game_model.py`): one row per game from the home side's perspective, with target `HOME_WIN`.
+  - Form uses the 15 rolling windows as home-minus-away differences (`pts_last10_diff`, `plus_minus_last10_diff`, ...).
+  - Schedule is per side: `home_rest_days`, `away_rest_days`, back-to-backs, travel, time-zone shift, and fatigue.
+  - Home court is the model's intercept, so there is no home-flag column.
+  - The baseline uses 8 of these inputs (points, rebounds, assists, and margin over the last 10, plus each side's rest and back-to-back); the tree and automl models use all 25.
+- **Leakage guard:**
+  - `game_model.assert_leak_free` rejects any column on the denylist: ids, dates, box-score stats of the game itself, `WIN`, `HOME`/`IS_AWAY`, `INJURY_IMPACT` (its training values differ from serving values), venue-identifying columns, and coordinates.
+  - It also rejects anything matching `ID`/`DATE`/`SEASON`/`ORDINAL`/`LAT`/`LON`/`YEAR` and anything not on the allowlist.
+  - Training refuses to fit on a leaky column.
+  - At startup the API logs `team model <name>: ... leakage guard passed` for each model, or refuses to load a leaky game model. It checks again on every request.
+  - Legacy team-row models still load, with their identifier inputs neutralized, until a retrain publishes game models.
+- **Split** (`scripts/game_training.py`): the split is by time.
+  - The last `MODEL_HOLDOUT_DAYS` (270) days before the latest game are the holdout, which covers the current season and the end of the last one.
+  - The last `MODEL_CALIBRATION_FRACTION` (15%) of the games before the holdout fit the calibrator (`MODEL_CALIBRATION_METHOD`, `platt` or `isotonic`).
+  - The model is fit on everything earlier.
+  - `MODEL_HOLDOUT_START=YYYY-MM-DD` pins the holdout start.
+  - Preseason and All-Star games are excluded.
+  - Each registry entry records the split and its `split_id`.
+- **Serving:** `POST /predict/team` returns one calibrated `home_win_probability`, with `away_win_probability = 1 - home`.
+  - `probability_report.probability_method` is `single_game_model`, or `normalized_team_models` for a legacy model. `probability_report.calibration` gives the calibration method and window.
+  - Explanations list the game-model inputs. The away block mirrors the home block.
+- **Promotion** (`scripts/model_promotion.py`): only leak-free game models trained on the same holdout as the baseline (same `split_id`) are compared.
+  - A challenger becomes champion only if its score beats the baseline's by `PROMOTION_MIN_IMPROVEMENT`. Otherwise the baseline is champion.
+  - Nothing is promoted if the baseline's holdout log loss does not beat always predicting the training home-win rate.
+  - The previous champion's score is recorded under `previous_champion` but not compared, because it was measured on different games.
+  - The score is 0.45 × holdout log loss + 0.30 × Brier + 0.15 × walk-forward log loss + 0.10 × walk-forward Brier, so lower is better.
+
 ## Environment variables
 
 ### API (Render / `Dockerfile`)
@@ -322,7 +353,9 @@ The regenerated CSVs are not committed. R2 is the source of truth for data, and 
 | `NBA_API_PROXY` | Repo secret (optional) | Residential proxy URL for stats.nba.com. Without it, blocked runs use the ESPN fallback |
 | `ESPN_INGEST_MAX_DAYS` | default `400` | Maximum days the ESPN ingest scans back from today (covers an offseason gap) |
 | `ESPN_INGEST_CHUNK_DAYS` | default `7` | Days fetched between CSV writes |
-| `PROMOTION_MIN_IMPROVEMENT` | default `0.005` | How much the new champion's score must beat the incumbent's (lower is better) |
+| `PROMOTION_MIN_IMPROVEMENT` | default `0.005` | How much a challenger's score must beat the baseline's on the same holdout (lower is better). The workflow gate also applies it against the incumbent snapshot |
+| `MODEL_HOLDOUT_DAYS`, `MODEL_HOLDOUT_START` | default `270`, unset | Time-based holdout for the team models (see section 13) |
+| `MODEL_CALIBRATION_FRACTION`, `MODEL_CALIBRATION_METHOD` | default `0.15`, `platt` | Calibration window before the holdout, and the calibrator (`platt` or `isotonic`) |
 
 ### Frontend (Vercel)
 
