@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import {
+  DEFAULT_TIMEOUT_MS,
   defaultModel,
   fetchLiveBoxscore,
   fetchLiveGames,
   getApiBaseUrl,
+  isAbortError,
   predictTeam,
 } from '../api'
 import AppShell from '../components/AppShell'
@@ -39,6 +41,15 @@ import type {
 import HeadToHeadCompare from '../components/HeadToHeadCompare'
 
 const LIVE_RESTRICT_MSG = 'Predictions are restricted to future scheduled games.'
+/** How many times a "pending" projection response is re-requested automatically. */
+const PROJECTION_AUTO_RETRIES = 2
+const PROJECTION_RETRY_DELAY_MS = 4000
+
+type ProjectionState = 'idle' | 'loading' | 'ready' | 'pending' | 'error'
+
+function errorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback
+}
 
 /** Safe React text: never render raw objects (fixes white-screen on nested advisory fields). */
 function displayText(value: unknown, fallback = ''): string {
@@ -407,6 +418,13 @@ export default function GameDetail() {
   const [liveBox, setLiveBox] = useState<LiveBoxscoreResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [detailFetched, setDetailFetched] = useState(false)
+  // Bumped by the Retry button to rerun the whole load.
+  const [loadAttempt, setLoadAttempt] = useState(0)
+  // Set once the fast probability response is in; keys the second (full) request.
+  const [baseLoadedFor, setBaseLoadedFor] = useState<string | null>(null)
+  const [projectionState, setProjectionState] = useState<ProjectionState>('idle')
+  const [projectionError, setProjectionError] = useState<string | null>(null)
+  const [projectionAttempt, setProjectionAttempt] = useState(0)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [explainOpen, setExplainOpen] = useState(false)
   const [projTab, setProjTab] = useState<'away' | 'home' | 'h2h'>('away')
@@ -417,6 +435,10 @@ export default function GameDetail() {
   const closeExplain = useCallback(() => setExplainOpen(false), [])
   const showDetail = useDeferredSection(detailFetched)
 
+  const requestKey = `${gameId}|${homeId}|${awayId}|${model}|${loadAttempt}`
+
+  // Phase 1: live status, then a fast probability-only prediction so the page never waits on
+  // player projections or headlines. Every request has a timeout, so this always settles.
   useEffect(() => {
     if (!validIds || !gameId) {
       setDetailFetched(true)
@@ -425,32 +447,37 @@ export default function GameDetail() {
     }
 
     let cancelled = false
+    const controller = new AbortController()
+    const { signal } = controller
     setDetailFetched(false)
     setResult(null)
     setLiveBox(null)
     setError(null)
+    setBaseLoadedFor(null)
+    setProjectionState('idle')
+    setProjectionError(null)
+    setProjectionAttempt(0)
 
     ;(async () => {
       let matched: LiveGame | null = null
       try {
-        const livePayload = await fetchLiveGames()
+        const livePayload = await fetchLiveGames(undefined, { signal })
         matched = matchLiveGame(livePayload.games || [], gameId, homeId, awayId)
         if (!cancelled) setLiveGame(matched)
       } catch {
         if (!cancelled) setLiveGame(null)
       }
+      if (cancelled) return
 
       const status = String(matched?.status || '').toLowerCase()
       const isLiveOrFinal = status === 'live' || status === 'final'
 
       if (isLiveOrFinal && matched) {
-        if (!cancelled) {
-          setError(LIVE_RESTRICT_MSG)
-          setResult(null)
-        }
+        setError(LIVE_RESTRICT_MSG)
+        setResult(null)
         const eventId = String(matched.espn_event_id || matched.game_id || gameId)
         try {
-          const box = await withMinDuration(fetchLiveBoxscore(eventId))
+          const box = await withMinDuration(fetchLiveBoxscore(eventId, { signal }))
           if (!cancelled) setLiveBox(box)
         } catch (err) {
           if (!cancelled) {
@@ -464,25 +491,27 @@ export default function GameDetail() {
 
       try {
         const payload = await withMinDuration(
-          predictTeam({
-            home_team_id: homeId,
-            away_team_id: awayId,
-            game_id: gameId,
-            model,
-            include_player_projection: true,
-            include_headlines: true,
-          }),
+          predictTeam(
+            {
+              home_team_id: homeId,
+              away_team_id: awayId,
+              game_id: gameId,
+              model,
+              include_player_projection: false,
+              include_headlines: false,
+              log_prediction: false,
+            },
+            { signal, timeoutMs: DEFAULT_TIMEOUT_MS },
+          ),
         )
-        if (!cancelled) {
-          setResult(payload)
-          setError(null)
-        }
+        if (cancelled) return
+        setResult(payload)
+        setError(null)
+        setBaseLoadedFor(requestKey)
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Prediction failed'
-        if (!cancelled) {
-          setResult(null)
-          setError(message)
-        }
+        if (cancelled || isAbortError(err)) return
+        setResult(null)
+        setError(errorMessage(err, 'Prediction failed'))
       } finally {
         if (!cancelled) setDetailFetched(true)
       }
@@ -490,8 +519,64 @@ export default function GameDetail() {
 
     return () => {
       cancelled = true
+      controller.abort()
     }
-  }, [gameId, homeId, awayId, model, validIds])
+  }, [gameId, homeId, awayId, model, validIds, requestKey])
+
+  // Phase 2: full payload (player projections + headlines). Failure here keeps the
+  // probabilities on screen and only marks the projections section.
+  useEffect(() => {
+    if (!baseLoadedFor || baseLoadedFor !== requestKey) return
+    let cancelled = false
+    const controller = new AbortController()
+    let retryTimer: number | undefined
+    setProjectionState('loading')
+    setProjectionError(null)
+
+    predictTeam(
+      {
+        home_team_id: homeId,
+        away_team_id: awayId,
+        game_id: gameId,
+        model,
+        include_player_projection: true,
+        include_headlines: true,
+      },
+      { signal: controller.signal },
+    )
+      .then((payload) => {
+        if (cancelled) return
+        setResult(payload)
+        if (payload.projection_status === 'pending') {
+          setProjectionState('pending')
+          if (projectionAttempt < PROJECTION_AUTO_RETRIES) {
+            retryTimer = window.setTimeout(
+              () => setProjectionAttempt((n) => n + 1),
+              PROJECTION_RETRY_DELAY_MS,
+            )
+          }
+        } else if (payload.projection_status === 'error') {
+          setProjectionState('error')
+          setProjectionError('Player projections are unavailable right now.')
+        } else {
+          setProjectionState('ready')
+        }
+      })
+      .catch((err) => {
+        if (cancelled || isAbortError(err)) return
+        setProjectionState('error')
+        setProjectionError(errorMessage(err, 'Player projections failed to load.'))
+      })
+
+    return () => {
+      cancelled = true
+      controller.abort()
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer)
+    }
+  }, [baseLoadedFor, requestKey, projectionAttempt, gameId, homeId, awayId, model])
+
+  const retryAll = useCallback(() => setLoadAttempt((n) => n + 1), [])
+  const retryProjections = useCallback(() => setProjectionAttempt((n) => n + 1), [])
 
   const report = result?.probability_report
   const game = result?.game
@@ -625,7 +710,16 @@ export default function GameDetail() {
           </p>
         </Reveal>
 
-        {error && <p className="status error">{error}</p>}
+        {error && (
+          <div className="status error status-with-action" role="alert">
+            <p>{error}</p>
+            {error !== LIVE_RESTRICT_MSG && validIds && gameId ? (
+              <button type="button" className="ghost-btn" onClick={retryAll}>
+                Retry
+              </button>
+            ) : null}
+          </div>
+        )}
 
         {showingLiveBox && (
           <Reveal as="section" className="players" aria-label="Live box score">
@@ -768,26 +862,49 @@ export default function GameDetail() {
             <Reveal as="section" className="players" aria-label="Player projections">
               <div className="section-head">
                 <h2>Player projections</h2>
-                <TeamSwitcher
+                {projectionState !== 'loading' ? (
+                  <TeamSwitcher
                   awayLabel={away.abbr}
                   homeLabel={home.abbr}
                   value={projTab}
                   onChange={setProjTab}
                 />
+                ) : null}
               </div>
-              {projTab === 'away' && (
+              {projectionState === 'loading' || projectionState === 'idle' ? (
+                <p className="status" role="status" aria-live="polite">
+                  Loading player projections…
+                </p>
+              ) : null}
+              {projectionState === 'pending' || projectionState === 'error' ? (
+                <div
+                  className={`status status-with-action${projectionState === 'error' ? ' error' : ''}`}
+                  role="status"
+                  aria-live="polite"
+                >
+                  <p>
+                    {projectionState === 'pending'
+                      ? 'Player projections are still being computed.'
+                      : projectionError || 'Player projections failed to load.'}
+                  </p>
+                  <button type="button" className="ghost-btn" onClick={retryProjections}>
+                    Retry
+                  </button>
+                </div>
+              ) : null}
+              {projectionState === 'ready' && projTab === 'away' && (
                 <ProjectionPanel
                   title={`Away · ${game.away_team_name || away.abbr}`}
                   block={awayBlock}
                 />
               )}
-              {projTab === 'home' && (
+              {projectionState === 'ready' && projTab === 'home' && (
                 <ProjectionPanel
                   title={`Home · ${game.home_team_name || home.abbr}`}
                   block={homeBlock}
                 />
               )}
-              {projTab === 'h2h' && (
+              {projectionState === 'ready' && projTab === 'h2h' && (
                 <HeadToHeadCompare
                   awayAbbr={away.abbr}
                   homeAbbr={home.abbr}
