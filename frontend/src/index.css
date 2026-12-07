@@ -28,11 +28,26 @@
   --skeleton-shine: rgba(255, 255, 255, 0.55);
   --radius: 16px;
   --radius-pill: 999px;
-  --nav-w: 300px;
+  /* Shared side-column width so left standings and the right rail stay in sync. */
+  --side-w: 380px;
+  --nav-w: var(--side-w);
   --main-w: 660px;
-  --rail-w: 380px;
+  --rail-w: var(--side-w);
   --main-max: var(--main-w);
   --shell-w: calc(var(--nav-w) + var(--main-w) + var(--rail-w));
+  --rail-pad-x: 1.15rem;
+  --rail-pad-y: 0.75rem;
+  --widget-title-size: 1.15rem;
+  --widget-body-size: 0.92rem;
+  --widget-meta-size: 0.8rem;
+  --widget-label-size: 0.78rem;
+  --widget-th-size: 0.68rem;
+  --widget-pad: 0.95rem 1rem;
+  --widget-cell-pad: 0.42rem 0.35rem;
+  --standings-col-rank: 1.5rem;
+  --standings-col-stat: 1.85rem;
+  --standings-col-pct: 2.5rem;
+  --standings-col-gb: 2.25rem;
   --rail-sticky-top: 12px;
   --rail-sticky-bottom: 16px;
   --score-strip-h: 8.75rem;
@@ -145,7 +160,7 @@ a:hover {
   height: 100vh;
   min-width: 0;
   box-sizing: border-box;
-  padding: 0.75rem 0.7rem 1.25rem;
+  padding: var(--rail-pad-y) var(--rail-pad-x) 1.25rem;
   display: flex;
   flex-direction: column;
   gap: 1rem;
@@ -292,40 +307,36 @@ html.dark .x-brand-mark {
   min-width: 0;
   width: 100%;
   min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  padding: 0.35rem 0 0.5rem;
+  overflow: hidden;
+  padding: 0.15rem 0 0.25rem;
   border-top: 1px solid var(--line);
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
 }
 
 .x-nav-standings .standings-widget.rail-card,
 .x-nav-standings .rail-card {
-  border: none;
-  box-shadow: none;
-  background: transparent;
-  padding: 0.4rem 0 0.6rem;
-  margin: 0;
+  flex: 0 1 auto;
+  max-height: 100%;
+  min-height: 0;
   width: 100%;
   max-width: 100%;
+  margin: 0;
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .x-nav-standings .widget-head {
-  gap: 0.35rem;
+  flex-shrink: 0;
   flex-wrap: wrap;
 }
 
-.x-nav-standings .widget-head h2 {
-  font-size: 0.82rem;
-}
-
-.x-nav-standings .seg {
-  padding: 0.2rem 0.45rem;
-  font-size: 0.68rem;
-}
-
 .x-nav-standings .standings-table-wrap {
+  flex: 1;
+  min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
   max-height: none;
@@ -333,34 +344,8 @@ html.dark .x-brand-mark {
 }
 
 .x-nav-standings .standings-table {
-  table-layout: fixed;
+  table-layout: auto;
   width: 100%;
-  font-size: 0.72rem;
-}
-
-.x-nav-standings .standings-table th,
-.x-nav-standings .standings-table td {
-  padding: 0.28rem 0.2rem;
-}
-
-.x-nav-standings .standings-table .col-rank {
-  width: 1.2rem;
-}
-
-.x-nav-standings .standings-table .col-team {
-  width: auto;
-}
-
-.x-nav-standings .standings-table .col-stat {
-  width: 2rem;
-}
-
-.x-nav-standings .standings-table .col-pct {
-  width: 2.5rem;
-}
-
-.x-nav-standings .standings-table .col-gb {
-  width: 2.15rem;
 }
 
 .x-nav-standings .standings-table .col-stat,
@@ -372,7 +357,6 @@ html.dark .x-brand-mark {
 .x-nav-standings .standings-team {
   display: flex;
   min-width: 0;
-  gap: 0.3rem;
 }
 
 .x-nav-standings .standings-team > span:last-child {
@@ -384,16 +368,16 @@ html.dark .x-brand-mark {
 
 .x-nav-standings .standings-skel-row {
   display: grid;
-  grid-template-columns: 1.2rem minmax(0, 1fr) 2rem 2rem 2.5rem 2.15rem;
+  grid-template-columns: var(--standings-col-rank) minmax(0, 1fr) var(--standings-col-stat) var(--standings-col-stat) var(--standings-col-pct) var(--standings-col-gb);
   gap: 0.25rem;
   align-items: center;
   width: 100%;
-  padding: 0.28rem 0.1rem;
+  padding: var(--widget-cell-pad);
   box-sizing: border-box;
 }
 
 .x-nav-standings .rail-meta {
-  font-size: 0.68rem;
+  flex-shrink: 0;
 }
 
 .x-nav-foot {
@@ -423,7 +407,7 @@ html.dark .x-brand-mark {
 .x-rail-inner {
   width: 100%;
   box-sizing: border-box;
-  padding: 0.75rem 1.15rem 2rem;
+  padding: var(--rail-pad-y) var(--rail-pad-x) 2rem;
   display: flex;
   flex-direction: column;
   gap: 0.95rem;
@@ -433,7 +417,7 @@ html.dark .x-brand-mark {
   background: var(--bg-soft);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 0.95rem 1rem;
+  padding: var(--widget-pad);
 }
 
 .rail-card-compact h2 {
@@ -449,19 +433,19 @@ html.dark .x-brand-mark {
 
 .rail-card h2 {
   margin: 0 0 0.55rem;
-  font-size: 1.15rem;
+  font-size: var(--widget-title-size);
   font-weight: 800;
 }
 
 .rail-card p {
   margin: 0;
   color: var(--ink-soft);
-  font-size: 0.92rem;
+  font-size: var(--widget-body-size);
 }
 
 .rail-meta {
   margin-top: 0.55rem !important;
-  font-size: 0.8rem !important;
+  font-size: var(--widget-meta-size) !important;
 }
 
 .rail-stats {
@@ -477,7 +461,7 @@ html.dark .x-brand-mark {
   justify-content: space-between;
   align-items: baseline;
   color: var(--ink-soft);
-  font-size: 0.92rem;
+  font-size: var(--widget-body-size);
 }
 
 .rail-stats strong {
@@ -1817,7 +1801,7 @@ select {
   border-radius: var(--radius-pill);
   padding: 0.28rem 0.65rem;
   font: inherit;
-  font-size: 0.78rem;
+  font-size: var(--widget-label-size);
   font-weight: 700;
   cursor: pointer;
 }
@@ -1835,12 +1819,12 @@ select {
 .standings-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.82rem;
+  font-size: var(--widget-body-size);
 }
 
 .standings-table th,
 .standings-table td {
-  padding: 0.42rem 0.25rem;
+  padding: var(--widget-cell-pad);
   border-bottom: 1px solid var(--line);
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -1849,7 +1833,7 @@ select {
 
 .standings-table th {
   color: var(--ink-soft);
-  font-size: 0.68rem;
+  font-size: var(--widget-th-size);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -1860,13 +1844,35 @@ select {
 }
 
 .standings-table .col-rank {
-  width: 1.4rem;
+  width: var(--standings-col-rank);
   text-align: left;
   color: var(--ink-soft);
+  padding-left: 0.2rem;
+  padding-right: 0.2rem;
 }
 
 .standings-table .col-team {
   text-align: left;
+}
+
+.standings-table .col-stat,
+.standings-table .col-pct,
+.standings-table .col-gb {
+  width: 1%;
+  padding-left: 0.2rem;
+  padding-right: 0.2rem;
+}
+
+.standings-table .col-stat {
+  width: var(--standings-col-stat);
+}
+
+.standings-table .col-pct {
+  width: var(--standings-col-pct);
+}
+
+.standings-table .col-gb {
+  width: var(--standings-col-gb);
 }
 
 .standings-team {
@@ -1875,6 +1881,10 @@ select {
   gap: 0.4rem;
   font-weight: 700;
   color: var(--ink);
+}
+
+.standings-team .team-logo {
+  flex: none;
 }
 
 .muted-cell {
@@ -1932,7 +1942,7 @@ select {
 .news-title {
   margin: 0;
   font-weight: 700;
-  font-size: 0.92rem;
+  font-size: var(--widget-body-size);
   color: var(--ink);
   line-height: 1.25;
 }
@@ -1940,14 +1950,14 @@ select {
 .pred-stat {
   margin: 0.15rem 0 0.4rem;
   color: var(--blue);
-  font-size: 0.82rem;
+  font-size: var(--widget-meta-size);
   font-weight: 600;
 }
 
 .pred-line {
   margin: 0.15rem 0 0.35rem;
   color: var(--ink-soft);
-  font-size: 0.8rem;
+  font-size: var(--widget-meta-size);
   font-weight: 600;
 }
 
@@ -2043,6 +2053,15 @@ select {
 }
 
 /* —— Responsive —— */
+/* Below the 380+660+380 shell, keep both side columns equal and let the
+   center track shrink first. A slightly narrower side width preserves
+   about 560px of schedule at 1280. */
+@media (max-width: 1419px) and (min-width: 1101px) {
+  :root {
+    --side-w: 360px;
+  }
+}
+
 @media (max-width: 1100px) {
   .x-shell {
     grid-template-columns: 72px minmax(0, 1fr) 280px;
