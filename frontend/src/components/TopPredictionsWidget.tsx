@@ -95,9 +95,7 @@ export default function TopPredictionsWidget({
         </div>
       </div>
       {usingSample && playerRows.length > 0 && mode === 'players' ? (
-        <p className="sample-banner" role="status">
-          Sample — players whose team is on tonight’s slate, not a live model feed.
-        </p>
+        <p className="status">Using sample player predictions for the current slate.</p>
       ) : null}
 
       {mode === 'players' ? (
