@@ -1742,6 +1742,12 @@ select {
   white-space: nowrap;
 }
 
+.data-table th:first-child,
+.data-table td:first-child {
+  white-space: normal;
+  word-break: break-word;
+}
+
 .data-table th {
   font-size: 0.7rem;
   text-transform: uppercase;

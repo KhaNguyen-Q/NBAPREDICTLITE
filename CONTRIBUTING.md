@@ -1,16 +1,10 @@
-# Contributing to NBA Prediction Project
+# Contributing to Court Oracle
 
 Thanks for helping improve this project. This guide explains how to contribute, maintain consistency, and keep documentation aligned with code changes.
 
 ## 1. Project purpose
 
-This repository is a modern NBA prediction engine. The current focus is:
-- team win probability prediction
-- NBA-only data ingestion
-- feature engineering for fatigue and rest
-- a baseline logistic regression model
-
-Future phases include player stat regression, market features, deep learning models, a FastAPI service, and a dashboard.
+Court Oracle is the NBA prediction app in this repository: a React slate on Vercel and a FastAPI service on Render. The current focus is leak-free team win-probability models, player projections with invariants, and a small public UI. See the root [README](README.md) for architecture, metrics and local setup.
 
 ## 2. Working with the repository
 

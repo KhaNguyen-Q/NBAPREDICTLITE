@@ -1,4 +1,4 @@
-# Deploy Guide (R2 + Render + Vercel)
+# Court Oracle deploy guide (R2 + Render + Vercel)
 
 Production is split into three parts that only talk to each other through a Cloudflare R2 bucket and HTTPS:
 
