@@ -1,3 +1,4 @@
+import type { SlatePredictionResponse } from './lib/topPredictions'
 import type {
   LiveBoxscoreResponse,
   LiveGamesResponse,
@@ -181,4 +182,16 @@ export function fetchModelCatalog(options?: RequestOptions): Promise<ModelCatalo
 
 export function defaultModel(): ModelChoice {
   return 'champion'
+}
+
+export function fetchPredictSlate(
+  model: string,
+  limit = 20,
+  options?: RequestOptions,
+): Promise<SlatePredictionResponse> {
+  const q = new URLSearchParams({ model, limit: String(limit) })
+  return requestJson<SlatePredictionResponse>(`/predict/slate?${q.toString()}`, {
+    timeoutMs: PREDICT_TIMEOUT_MS,
+    ...options,
+  })
 }

@@ -218,6 +218,11 @@ export interface TopRecommendation {
   confidence_pct?: number
   reason?: string
   team_side?: string
+  team_id?: number | null
+  team_abbr?: string | null
+  game_id?: string
+  home_team_id?: number
+  away_team_id?: number
 }
 
 export interface Headline {
