@@ -1,9 +1,14 @@
 {
-  "name": "Court Line · NBA predictions",
-  "short_name": "Court Line",
+  "name": "Court Oracle · NBA predictions",
+  "short_name": "Court Oracle",
+  "description": "NBA prediction slate with win probabilities, player projections, and explainability.",
   "start_url": "/",
   "display": "browser",
   "background_color": "#ffffff",
   "theme_color": "#ffffff",
-  "icons": [{ "src": "/favicon.svg", "type": "image/svg+xml", "sizes": "any" }]
+  "icons": [
+    { "src": "/icon-192.png", "type": "image/png", "sizes": "192x192", "purpose": "any" },
+    { "src": "/icon-512.png", "type": "image/png", "sizes": "512x512", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" }
+  ]
 }

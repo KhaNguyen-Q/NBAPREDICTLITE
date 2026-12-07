@@ -11,7 +11,7 @@ from scripts.team_utils import find_team_profile
 
 ESPN_USER_AGENT = os.environ.get(
     "ESPN_USER_AGENT",
-    "Mozilla/5.0 (compatible; CourtLine/1.0; +https://github.com/nba-predict)",
+    "Mozilla/5.0 (compatible; CourtOracle/1.0; +https://github.com/nba-predict)",
 )
 ESPN_TIMEOUT_SECONDS = float(os.environ.get("ESPN_TIMEOUT_SECONDS", "10"))
 

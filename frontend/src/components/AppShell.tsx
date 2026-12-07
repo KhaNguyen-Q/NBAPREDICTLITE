@@ -33,11 +33,16 @@ export default function AppShell({
       <div className="x-shell">
         <aside className="x-nav" aria-label="Primary">
           <div className="x-nav-top">
-            <Link to="/" className="x-brand">
-              <span className="x-brand-mark" aria-hidden>
-                CL
-              </span>
-              <span className="x-brand-text">Court Line</span>
+            <Link to="/" className="x-brand" aria-label="Court Oracle home">
+              <img
+                className="x-brand-mark"
+                src="/brand/court-oracle-mark.png"
+                alt=""
+                width={34}
+                height={34}
+                decoding="async"
+              />
+              <span className="x-brand-text">Court Oracle</span>
             </Link>
           </div>
           <nav className="x-nav-links">

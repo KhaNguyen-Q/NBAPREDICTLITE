@@ -1,9 +1,9 @@
 import { useEffect } from 'react'
 
 const SITE_URL = 'https://nbapredictlite.vercel.app'
-const DEFAULT_TITLE = 'Court Line · NBA'
+const DEFAULT_TITLE = 'Court Oracle · NBA'
 const DEFAULT_DESCRIPTION =
-  'Court Line — NBA prediction slate with win probabilities, players, and explainability.'
+  'Court Oracle — NBA prediction slate with win probabilities, players, and explainability.'
 
 function setMeta(selector: string, attr: 'name' | 'property', key: string, content: string) {
   let el = document.head.querySelector<HTMLMetaElement>(selector)
@@ -27,7 +27,7 @@ export function useDocumentMeta({
   path?: string
 }) {
   useEffect(() => {
-    const fullTitle = title ? `${title} · Court Line` : DEFAULT_TITLE
+    const fullTitle = title ? `${title} · Court Oracle` : DEFAULT_TITLE
     const url = `${SITE_URL}${path ?? window.location.pathname}`
     document.title = fullTitle
     setMeta('meta[name="description"]', 'name', 'description', description)

@@ -4,7 +4,7 @@ import LatestNewsWidget from '../components/LatestNewsWidget'
 import { useDocumentMeta } from '../hooks/useDocumentMeta'
 
 export default function Privacy() {
-  useDocumentMeta({ title: 'Privacy', description: 'Privacy policy for Court Line, an NBA prediction demo.' })
+  useDocumentMeta({ title: 'Privacy', description: 'Privacy policy for Court Oracle, an NBA prediction demo.' })
   return (
     <AppShell
       rightRail={
@@ -13,7 +13,7 @@ export default function Privacy() {
           <div className="rail-card">
             <h2>Legal</h2>
             <p className="muted">
-              Privacy policy for Court Line’s demo prediction product.
+              Privacy policy for Court Oracle’s demo prediction product.
             </p>
           </div>
         </>
@@ -27,9 +27,9 @@ export default function Privacy() {
         <p className="lede">Last updated {new Date().toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}</p>
 
         <section>
-          <h2>What Court Line is</h2>
+          <h2>What Court Oracle is</h2>
           <p>
-            Court Line is a demonstration NBA prediction dashboard. It shows scheduled games,
+            Court Oracle is a demonstration NBA prediction dashboard. It shows scheduled games,
             live scores from public sports feeds, and model-based win probabilities and player
             projections. It is not an official NBA product and is not a gambling service.
           </p>
@@ -59,7 +59,7 @@ export default function Privacy() {
         <section>
           <h2>What we do not collect</h2>
           <p>
-            Court Line’s demo UI does not ask for your name, email, payment details, or betting
+            Court Oracle’s demo UI does not ask for your name, email, payment details, or betting
             account credentials. We do not sell personal information. Server logs may retain
             standard request metadata (time, path, IP as seen by the host) for reliability and
             abuse prevention.
@@ -79,7 +79,7 @@ export default function Privacy() {
           <h2>Contact</h2>
           <p>
             Questions about this demo’s privacy practices can be sent via the contact link in the
-            site footer. If you self-host Court Line, your deployment’s privacy obligations are
+            site footer. If you self-host Court Oracle, your deployment’s privacy obligations are
             yours to define.
           </p>
         </section>

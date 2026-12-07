@@ -1,5 +1,5 @@
 /**
- * Full-site Court Line Playwright QA (PR #10 / home QA branch).
+ * Full-site Court Oracle Playwright QA (PR #10 / home QA branch).
  * Writes screenshots to store media as frontend-full-qa-*.png and JSON summary.
  */
 import { chromium } from 'playwright'

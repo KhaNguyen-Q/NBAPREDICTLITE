@@ -14,7 +14,7 @@ import streamlit as st
 
 
 st.set_page_config(
-    page_title="NBA Prediction Dashboard",
+    page_title="Court Oracle · Model dashboard",
     page_icon="🏀",
     layout="wide",
 )
@@ -222,7 +222,7 @@ def calibration_summary(df, model_label):
     }
 
 
-st.title("NBA Prediction Dashboard")
+st.title("Court Oracle · Model dashboard")
 st.caption(
     "Ops / monitoring surface (Streamlit). The public product UI is the React app in frontend/. "
     "Team win probabilities via remote API; player projections use a lightweight heuristic when the slim model is not loaded."

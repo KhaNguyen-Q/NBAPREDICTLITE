@@ -22,8 +22,6 @@
   --ou-bg: #1d9bf0;
   --ou-ink: #ffffff;
   --header-glass: rgba(255, 255, 255, 0.85);
-  --brand-mark-bg: #0f1419;
-  --brand-mark-ink: #ffffff;
   --muted: #e7e9ea;
   --muted-soft: #f0f2f3;
   --skeleton-shine: rgba(255, 255, 255, 0.55);
@@ -70,8 +68,6 @@ html.dark {
   --ou-bg: #1d9bf0;
   --ou-ink: #ffffff;
   --header-glass: rgba(0, 0, 0, 0.75);
-  --brand-mark-bg: #e7e9ea;
-  --brand-mark-ink: #0f1419;
   --muted: #2f3336;
   --muted-soft: #1c1f23;
   --skeleton-shine: rgba(255, 255, 255, 0.08);
@@ -172,16 +168,17 @@ a:hover {
 }
 
 .x-brand-mark {
-  display: grid;
-  place-items: center;
   width: 2.1rem;
   height: 2.1rem;
-  border-radius: 50%;
-  background: var(--brand-mark-bg);
-  color: var(--brand-mark-ink);
-  font-weight: 700;
-  font-size: 0.75rem;
-  letter-spacing: 0.04em;
+  object-fit: contain;
+  flex: none;
+}
+
+/* The emblem's navy outline disappears on a dark background, so it sits on a light tile there. */
+html.dark .x-brand-mark {
+  background: #fff;
+  border-radius: 0.55rem;
+  padding: 0.1rem;
 }
 
 .shell-header {
