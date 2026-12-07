@@ -1,46 +1,70 @@
-# Python cache
+# Python
 __pycache__/
 *.py[cod]
-
-# Virtual envs
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
 .venv/
 venv/
 env/
 
-# Secrets (R2 keys etc.)
+# Secrets — never commit these
 .env
 .env.local
+!.env.example
+frontend/.env
+frontend/.env.local
 
-# Runtime logs
+# Runtime logs and local CLI caches
 logs/
 *.log
+.playwright-cli/
+.neon
+.cloudflare/cache/
+.wrangler/
 
-# OS/editor noise
+# Editor / agent tooling (already-tracked copies are removed in the same PR;
+# .gitignore alone does not untrack a file)
+.cursor/
+.cursorignore
+.cursorrules
+.claude/
+CLAUDE.md
+.vscode/
+!.vscode/extensions.json
+.idea/
 .DS_Store
 Thumbs.db
 
-#large files
+# Local notes and one-off outputs
+summary.md
+reports/_*.json
+reports/_*.csv
+
+# Pipeline run logs are written on every refresh; keep only pipeline_status_latest.json
+data/raw/pipeline_run_*.json
+
+# Heavy artifacts that belong on the R2 data channel, not in git
 models/player_projection_model.pkl
 models/automl_challenger.pkl
 
-# exported web serve artifacts (rebuild via scripts/export_serve_bundle.py)
+# Rebuilt by scripts/export_serve_bundle.py
 serve_bundle/
 
-# frontend
+# Frontend build
 frontend/node_modules/
 frontend/dist/
-frontend/.env
-frontend/.env.local
-# Playwright CLI output (may contain credentials)
-.playwright-cli/
-.cursor/
-!.cursor/agents/
-!.cursor/agents/**
-.claude/
-.neon
+frontend/qa-media/
 
-summary.md
-render.yaml
-docker-compose.yml
-Dockerfile
+# A Render Blueprint is optional; the production service is configured in the
+# dashboard. Leave this unignored if you add and want to commit a render.yaml.
+# render.yaml is not ignored.
 
+# Requirement files (requirements.txt, requirements-serve.txt,
+# requirements-batch.txt, requirements-train.txt, requirements-test.txt,
+# requirements-streamlit.txt) are used by Render, Docker, GitHub Actions and
+# local installs. They are intentionally not ignored.
+
+# Docker files are part of the project and are tracked.
