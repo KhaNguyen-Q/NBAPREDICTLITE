@@ -45,6 +45,17 @@ const TEAMS: Record<string, Omit<TeamMeta, 'abbr'>> = {
   WAS: { name: 'Wizards', city: 'Washington', primary: '#002B5C', secondary: '#E31837', teamId: 1610612764, conference: 'East' },
 }
 
+/** Other codes the feeds use for the same team (ESPN: UTAH, NO, GS, NY, SA, WSH; NBA.com: PHO, BRK, CHO, NOH). */
+const ALIASES: Record<string, string> = {
+  UTAH: 'UTA', NO: 'NOP', NOH: 'NOP', NOR: 'NOP', GS: 'GSW', GSW: 'GSW', NY: 'NYK', SA: 'SAS', WSH: 'WAS', PHO: 'PHX', BRK: 'BKN', CHO: 'CHA',
+}
+
+/**
+ * ESPN's logo files use its own short codes, which differ from the NBA tricodes for these teams
+ * (utah.png, not uta.png; no.png, not nop.png). A 404 here shows up as a console error.
+ */
+const ESPN_LOGO_CODE: Record<string, string> = { UTA: 'utah', NOP: 'no', GSW: 'gs', NYK: 'ny', SAS: 'sa', WAS: 'wsh' }
+
 const BY_ID = new Map<number, string>()
 for (const [abbr, meta] of Object.entries(TEAMS)) {
   BY_ID.set(meta.teamId, abbr)
@@ -56,7 +67,7 @@ export function resolveAbbr(abbrOrId?: string | number | null): string | null {
     return BY_ID.get(Number(abbrOrId)) || null
   }
   const key = String(abbrOrId).toUpperCase()
-  return TEAMS[key] ? key : key
+  return TEAMS[key] ? key : ALIASES[key] || key
 }
 
 export function getTeamMeta(
@@ -87,7 +98,7 @@ export function getTeamMeta(
 export function teamLogoUrls(meta: TeamMeta, displayPx = 48): string[] {
   const urls: string[] = []
   if (meta.abbr && meta.abbr !== 'NBA') {
-    const lower = meta.abbr.toLowerCase()
+    const lower = ESPN_LOGO_CODE[meta.abbr] ?? meta.abbr.toLowerCase()
     const px = Math.min(500, Math.max(32, Math.round(displayPx * 2)))
     urls.push(`https://a.espncdn.com/combiner/i?img=/i/teamlogos/nba/500/${lower}.png&h=${px}&w=${px}`)
     urls.push(`https://a.espncdn.com/i/teamlogos/nba/500/${lower}.png`)

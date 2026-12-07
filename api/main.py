@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import math
 import os
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
@@ -83,6 +84,7 @@ app.add_middleware(
 # cache is one less request waking a spun-down free Render instance.
 _CACHE_RULES = (
     (re.compile(r'^/upcoming-games$'), 'public, max-age=300, stale-while-revalidate=3600'),
+    (re.compile(r'^/models$'), 'public, max-age=300, stale-while-revalidate=3600'),
     (re.compile(r'^/standings$'), 'public, max-age=600, stale-while-revalidate=3600'),
     (re.compile(r'^/games/live$'), 'public, max-age=60, stale-while-revalidate=60'),
     (re.compile(r'^/games/live/[^/]+/boxscore$'), 'public, max-age=30, stale-while-revalidate=30'),
@@ -1971,38 +1973,73 @@ def _load_prediction_log_for_calibration(model_choice: str, game_ids) -> pd.Data
     )
 
 
-def _team_probability_interval(home_prob: float, request, resolved_game_id: str):
+def _model_identity(model):
+    """Two model slots that hold the same trained model (a champion promoted from the baseline) share an identity."""
+    if game_model.is_game_model(model):
+        return ('game', model.get('model_name'), model.get('trained_at'))
+    return ('object', id(model))
+
+
+def _team_probability_interval(home_prob: float, request, resolved_game_id: str, model=None, scored=None):
+    """Per-game uncertainty range for the home-win probability.
+
+    For a game model the width comes from the model itself (calibration coefficients at this game's score,
+    coefficient covariance at this game's features, the holdout's calibration residual) plus the spread of
+    the other *distinct* models. A champion that is the baseline is not counted twice. Legacy team-row
+    models have no stored uncertainty, so they get the disagreement and default calibration pieces only.
+    """
     model_choice = (request.model or DEFAULT_TEAM_MODEL or "baseline").lower()
-    candidates = [float(home_prob)]
+    seen = {_model_identity(model)} if model is not None else set()
+    others = []
     for alt in ["baseline", "tree", "champion"]:
-        if (request.model or DEFAULT_TEAM_MODEL or "baseline").lower() == alt:
+        if alt == model_choice:
             continue
         try:
             _, alt_model = _resolve_model(alt)
-        except Exception:
-            continue
-        try:
+            if _model_identity(alt_model) in seen:
+                continue
             inference_df = _load_inference_features_df()
             home_row = _inference_team_row(inference_df, resolved_game_id, request.home_team_id)
             away_row = _inference_team_row(inference_df, resolved_game_id, request.away_team_id)
             if home_row is None or away_row is None:
                 continue
             alt_scored = _score_matchup(alt, alt_model, home_row, away_row, request.home_team_id, request.away_team_id)
-            candidates.append(float(alt_scored['home_prob']))
+            seen.add(_model_identity(alt_model))
+            others.append(float(alt_scored['home_prob']))
         except Exception:
             continue
-    spread = float(np.std(candidates)) if len(candidates) > 1 else 0.03
-    calibrated_halfwidth, calibration_rows = _historical_calibrated_halfwidth(model_choice=model_choice, default_halfwidth=TEAM_CONFIDENCE_Z * spread)
-    halfwidth = max(TEAM_CONFIDENCE_Z * spread, calibrated_halfwidth)
-    low = max(0.01, float(home_prob) - halfwidth)
-    high = min(0.99, float(home_prob) + halfwidth)
+    spread = float(np.std(others + [float(home_prob)])) if others else 0.0
+    if game_model.is_game_model(model) and scored and scored.get('features'):
+        interval = game_model.probability_interval(
+            model, pd.DataFrame([scored['features']]), float(home_prob), others, z=TEAM_CONFIDENCE_Z,
+        )
+        method = 'logit_se_per_game'
+        rows = int((model.get('uncertainty') or {}).get('calibration_rows') or ((model.get('split') or {}).get('calibration') or [0, 0, 0])[2] or 0)
+    else:
+        p = float(np.clip(home_prob, 0.02, 0.98))
+        comp = {
+            'calibration': game_model.DEFAULT_CALIBRATION_RMSE / (p * (1.0 - p)),
+            'disagreement': float(np.std([float(np.log(q / (1 - q))) for q in others + [p]])) if others else 0.0,
+        }
+        se = float(np.sqrt(sum(v * v for v in comp.values())))
+        centre = float(np.log(p / (1 - p)))
+        interval = {
+            'low': float(1 / (1 + np.exp(-(centre - TEAM_CONFIDENCE_Z * se)))),
+            'high': float(1 / (1 + np.exp(-(centre + TEAM_CONFIDENCE_Z * se)))),
+            'logit_se': se, 'components': {k: round(v, 4) for k, v in comp.items()},
+        }
+        method, rows = 'legacy_default', 0
     return {
-        "home_win_ci_low": round(low, 6),
-        "home_win_ci_high": round(high, 6),
+        "home_win_ci_low": round(interval['low'], 6),
+        "home_win_ci_high": round(interval['high'], 6),
         "model_spread_std": round(spread, 6),
-        "num_models": len(candidates),
-        "calibrated_halfwidth": round(float(halfwidth), 6),
-        "calibration_rows": int(calibration_rows),
+        "num_models": len(others) + 1,
+        "calibrated_halfwidth": round((interval['high'] - interval['low']) / 2.0, 6),
+        "calibration_rows": rows,
+        "interval_method": method,
+        "interval_level": round(math.erf(TEAM_CONFIDENCE_Z / math.sqrt(2.0)), 2),
+        "interval_logit_se": round(interval['logit_se'], 4),
+        "interval_components": interval['components'],
     }
 
 
@@ -2232,6 +2269,47 @@ def root():
         'service': app.title,
         'status': 'ok',
     }
+
+
+_MODEL_LABELS = {
+    'logistic_baseline': 'Logistic baseline',
+    'xgb_tree_model': 'Gradient-boosted trees',
+}
+
+
+def _model_label(model) -> str:
+    name = str(model.get('model_name') if game_model.is_game_model(model) else '') or ''
+    if name in _MODEL_LABELS:
+        return _MODEL_LABELS[name]
+    if name.startswith('automl_'):
+        return f"AutoML ({name[len('automl_'):].replace('_', ' ')})"
+    return name.replace('_', ' ').capitalize() or 'Team model'
+
+
+def _model_catalog() -> dict:
+    """What each picker entry really is. A champion that was promoted from the baseline is the same
+    model, so it is marked ``same_as`` instead of being offered as a third, different choice."""
+    entries, first_seen = [], {}
+    for choice, model in (('champion', champion_model), ('baseline', baseline_model), ('tree', tree_model)):
+        if model is None:
+            continue
+        identity = _model_identity(model)
+        entry = {
+            'id': choice,
+            'model_name': model.get('model_name') if game_model.is_game_model(model) else None,
+            'label': _model_label(model),
+            'calibration': (model.get('calibration') or {}).get('method') if game_model.is_game_model(model) else None,
+            'trained_at': model.get('trained_at') if game_model.is_game_model(model) else None,
+            'same_as': first_seen.get(identity),
+        }
+        first_seen.setdefault(identity, choice)
+        entries.append(entry)
+    return {'default': DEFAULT_TEAM_MODEL, 'models': entries}
+
+
+@app.get('/models')
+def list_models():
+    return _model_catalog()
 
 
 @app.get('/health')
@@ -2622,10 +2700,11 @@ def predict_team(request: TeamPredictionRequest):
         'raw_away_probability': round(scored['raw_away'], 6),
         'probability_method': scored['method'],
         'calculation_note': scored['note'],
+        'model_label': _model_label(model),
     }
     if scored.get('calibration'):
         probability_report['calibration'] = scored['calibration']
-    probability_report.update(_team_probability_interval(home_prob, request, resolved_game_id))
+    probability_report.update(_team_probability_interval(home_prob, request, resolved_game_id, model=model, scored=scored))
     explain_home, explain_away = _matchup_explanation(model_choice, model, scored)
     monitoring_payload = _load_monitoring_report()
     schedule_source = _load_schedule_source_status()

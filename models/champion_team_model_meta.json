@@ -2,11 +2,11 @@
   "champion_model_name": "logistic_baseline",
   "champion_model_path": "models/champion_team_model.pkl",
   "source_model_path": "models/logistic_baseline.pkl",
-  "registry_entry_path": "models/registry/logistic_baseline_20261206_220201.json",
+  "registry_entry_path": "models/registry/logistic_baseline_20261207_002536.json",
   "kind": "game_win_probability",
   "leak_free": true,
   "score": 0.45393047490421934,
-  "trained_at": "2026-12-06T22:02:01.837447+00:00",
+  "trained_at": "2026-12-07T00:25:36.034933+00:00",
   "holdout": {
     "accuracy": 0.6529411764705882,
     "log_loss": 0.6063502432731196,
@@ -98,9 +98,9 @@
     }
   ],
   "previous_champion": {
-    "model_name": "automl_challenger",
-    "score": 0.4888678056855241,
-    "leak_free": false,
+    "model_name": "logistic_baseline",
+    "score": 0.45393047490421934,
+    "leak_free": true,
     "note": "not compared: different holdout games, and pre-2026-12 champions used GAME_ID/SEASON_ID"
   },
   "promoted": true,

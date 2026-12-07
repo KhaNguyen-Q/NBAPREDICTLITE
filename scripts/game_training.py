@@ -145,6 +145,9 @@ def fit_game_model(model_name: str, estimator, columns: List[str], split: dict,
         "home_rate_reference": home_rate_reference(split),
         "holdout_by_season": holdout_by_season(test, p_test),
     }
+    artifact["uncertainty"] = game_model.fit_uncertainty(
+        artifact, raw_cal, cal["HOME_WIN"], train[columns], test["HOME_WIN"].to_numpy(), p_test,
+    )
     artifact["trained_at"] = datetime.now(timezone.utc).isoformat()
     return artifact
 

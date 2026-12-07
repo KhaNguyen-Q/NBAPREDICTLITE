@@ -11,7 +11,7 @@ export const HOW_PREDICTIONS_SECTIONS: Array<{ heading: string; body: string }> 
   {
     heading: 'Champion, Tree, and Baseline',
     body:
-      'Champion is the default production-style team model (calibrated win probabilities). Tree is a gradient-boosted alternative with its own probability calibration. Baseline is a simpler reference model so you can compare lean strength. Switching the model in the rail reloads that game’s prediction.',
+      'Champion is the model that won the last weekly retrain: it must beat the plain logistic baseline on the same held-out games, otherwise the baseline keeps the title. When that happens, Champion and Baseline are the same model, so the picker lists it once and says so. Tree is a gradient-boosted alternative. Every model gives one calibrated home-win probability per game, and the range under it is computed for each game from that model’s own uncertainty and from how far the other models disagree. Switching the model reloads that game’s prediction.',
   },
   {
     heading: 'Feature engineering (plain language)',

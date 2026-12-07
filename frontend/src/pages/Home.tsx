@@ -12,6 +12,7 @@ import TickScore from '../components/TickScore'
 import TopPredictionsWidget from '../components/TopPredictionsWidget'
 import { useDeferredSection } from '../hooks/useDeferredSection'
 import { useDocumentMeta } from '../hooks/useDocumentMeta'
+import { duplicateModelNote, modelOptionsFrom, resolveModelChoice, useModelCatalog } from '../hooks/useModelOptions'
 import { withMinDuration } from '../lib/minDuration'
 import { displayTeamName, getTeamMeta } from '../teams'
 import type { LiveGame, ModelChoice, UpcomingGame } from '../types'
@@ -258,7 +259,10 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null)
   const [gamesFetched, setGamesFetched] = useState(false)
   const [liveFetched, setLiveFetched] = useState(false)
-  const [model, setModel] = useState<ModelChoice>(defaultModel())
+  const [chosenModel, setModel] = useState<ModelChoice>(defaultModel())
+  const modelCatalog = useModelCatalog()
+  const modelOptions = modelOptionsFrom(modelCatalog)
+  const model = resolveModelChoice(chosenModel, modelCatalog)
   // View and search live in the URL so a filtered slate can be shared and survives refresh.
   const [searchParams, setSearchParams] = useSearchParams()
   const subNav: SubNav = searchParams.get('view') === 'today' ? 'today' : 'schedule'
@@ -404,11 +408,14 @@ export default function Home() {
             value={model}
             onChange={(e) => setModel(e.target.value as ModelChoice)}
           >
-            <option value="champion">Champion</option>
-            <option value="tree">Tree</option>
-            <option value="baseline">Baseline</option>
+            {modelOptions.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
           </select>
         </label>
+        {duplicateModelNote(modelCatalog) && <p className="rail-meta">{duplicateModelNote(modelCatalog)}</p>}
       </div>
       <TopPredictionsWidget games={games} model={model} />
       <LatestNewsWidget />

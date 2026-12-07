@@ -1,5 +1,20 @@
 export type ModelChoice = 'baseline' | 'tree' | 'champion'
 
+export interface ModelCatalogEntry {
+  id: ModelChoice
+  model_name?: string | null
+  label: string
+  calibration?: string | null
+  trained_at?: string | null
+  /** Set when this entry is the very same trained model as another entry (e.g. baseline won the champion slot). */
+  same_as?: ModelChoice | null
+}
+
+export interface ModelCatalog {
+  default?: string | null
+  models: ModelCatalogEntry[]
+}
+
 export interface UpcomingGame {
   game_id: string
   /** Schedule date as stored upstream. ESPN rows use the UTC date of tip-off. */
@@ -128,6 +143,10 @@ export interface ProbabilityReport {
   model_spread_std?: number | null
   calculation_note?: string
   /** 'single_game_model' (one calibrated home-win probability) or 'normalized_team_models' (legacy). */
+  model_label?: string
+  interval_method?: 'logit_se_per_game' | 'legacy_default' | string
+  interval_level?: number
+  interval_components?: Record<string, number>
   probability_method?: 'single_game_model' | 'normalized_team_models' | string
   calibration?: { method?: string | null; split?: unknown; [key: string]: unknown } | null
 }
