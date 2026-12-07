@@ -1,6 +1,7 @@
 import type {
   LiveBoxscoreResponse,
   LiveGamesResponse,
+  ModelCatalog,
   ModelChoice,
   PlayerPhotoResponse,
   StandingsResponse,
@@ -172,6 +173,10 @@ export function predictTeam(
     timeoutMs: PREDICT_TIMEOUT_MS,
     ...options,
   })
+}
+
+export function fetchModelCatalog(options?: RequestOptions): Promise<ModelCatalog> {
+  return requestJson<ModelCatalog>('/models', { timeoutMs: 8_000, ...options })
 }
 
 export function defaultModel(): ModelChoice {

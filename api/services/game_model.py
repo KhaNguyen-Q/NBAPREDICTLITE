@@ -226,6 +226,111 @@ def predict_home_win(artifact: dict, features: pd.DataFrame) -> np.ndarray:
     return apply_calibration(artifact.get("calibration"), raw_probability(artifact, features))
 
 
+# --- per-game uncertainty ---------------------------------------------------------------------------
+#
+# The interval is for the win probability itself, built in logit space from four independent pieces:
+#   platt        - uncertainty of the two calibration coefficients at this game's raw score (larger for
+#                  games the calibration window saw few examples of, i.e. extreme scores);
+#   parameter    - logistic models only: the Laplace (Fisher) covariance of the fitted coefficients at this
+#                  game's standardized features (larger for unusual feature combinations);
+#   calibration  - the holdout's calibration residual (RMS of observed minus predicted across probability
+#                  bins), converted to the logit scale at this game's probability;
+#   disagreement - spread of the logits of the other distinct models on this game.
+# Nothing here is a constant: every piece depends on the game's features or probability.
+
+DEFAULT_CALIBRATION_RMSE = 0.05  # used only for artifacts trained before this block existed
+_FALLBACK_RAW_LOGIT_STD = 0.6
+
+
+def _binned_calibration_rmse(y, p, bins: int = 8) -> float:
+    y, p = np.asarray(y, dtype=float), np.asarray(p, dtype=float)
+    if len(y) < bins * 10:
+        bins = max(2, len(y) // 10)
+    order = np.argsort(p)
+    total, weight = 0.0, 0
+    for chunk in np.array_split(order, bins):
+        if len(chunk) == 0:
+            continue
+        total += len(chunk) * (float(y[chunk].mean()) - float(p[chunk].mean())) ** 2
+        weight += len(chunk)
+    return float(np.sqrt(total / weight)) if weight else DEFAULT_CALIBRATION_RMSE
+
+
+def _design_with_intercept(artifact: dict, features: pd.DataFrame) -> Optional[np.ndarray]:
+    """Standardized features + a column of ones, for logistic pipelines (imputer/scaler + LogisticRegression)."""
+    model = artifact.get("model")
+    steps = getattr(model, "named_steps", None)
+    if not steps or not hasattr(list(steps.values())[-1], "coef_"):
+        return None
+    columns = artifact["feature_columns"]
+    X = features.reindex(columns=columns).astype(float)
+    X = X.fillna(pd.Series(artifact.get("feature_medians") or {}, dtype=float)).fillna(0.0)
+    Z = np.asarray(model[:-1].transform(X), dtype=float) if len(steps) > 1 else X.to_numpy()
+    return np.hstack([Z, np.ones((len(Z), 1))])
+
+
+def fit_uncertainty(artifact: dict, cal_raw, y_cal, train_features: pd.DataFrame, y_holdout, p_holdout) -> dict:
+    """Small, picklable summary stored in the artifact at training time (see ``probability_interval``)."""
+    out: dict = {"calibration_rmse": _binned_calibration_rmse(y_holdout, p_holdout), "calibration_rows": int(len(y_cal))}
+    cal = artifact.get("calibration") or {}
+    if cal.get("method") == "platt":
+        l = _logit(cal_raw)
+        D = np.column_stack([l, np.ones_like(l)])
+        p = 1.0 / (1.0 + np.exp(-(cal["coef"] * l + cal["intercept"])))
+        H = (D * (p * (1 - p))[:, None]).T @ D
+        out["platt_cov"] = np.linalg.pinv(H).tolist()
+    D = _design_with_intercept(artifact, train_features)
+    if D is not None:
+        est = list(artifact["model"].named_steps.values())[-1]
+        p = est.predict_proba(artifact["model"][:-1].transform(
+            train_features.reindex(columns=artifact["feature_columns"]).astype(float)
+            .fillna(pd.Series(artifact.get("feature_medians") or {}, dtype=float)).fillna(0.0)))[:, 1]
+        H = (D * (p * (1 - p))[:, None]).T @ D
+        penalty = np.eye(D.shape[1]) / float(getattr(est, "C", 1.0))
+        penalty[-1, -1] = 0.0
+        out["param_cov"] = np.linalg.pinv(H + penalty).tolist()
+    return out
+
+
+def uncertainty_components(artifact: dict, features: pd.DataFrame, home_prob: float, other_logits: Iterable[float] = ()) -> Dict[str, float]:
+    """Standard errors, in logit units, of each piece for the first row of ``features``."""
+    u = artifact.get("uncertainty") or {}
+    raw = float(_logit(raw_probability(artifact, features))[0])
+    calibration = artifact.get("calibration") or {}
+    comp: Dict[str, float] = {}
+    if u.get("platt_cov") is not None:
+        v = np.array([raw, 1.0])
+        comp["platt"] = float(np.sqrt(max(0.0, v @ np.asarray(u["platt_cov"]) @ v)))
+    elif calibration.get("method") == "platt":
+        n = int(u.get("calibration_rows") or ((artifact.get("split") or {}).get("calibration") or [0, 0, 0])[2] or 500)
+        comp["platt"] = float(np.sqrt((1.0 + (raw / _FALLBACK_RAW_LOGIT_STD) ** 2) / (n * 0.24)))
+    else:
+        comp["platt"] = 0.0
+    D = _design_with_intercept(artifact, features) if u.get("param_cov") is not None else None
+    if D is not None:
+        slope = float(calibration.get("coef", 1.0)) if calibration.get("method") == "platt" else 1.0
+        comp["parameter"] = float(abs(slope) * np.sqrt(max(0.0, D[0] @ np.asarray(u["param_cov"]) @ D[0])))
+    else:
+        comp["parameter"] = 0.0
+    p = float(np.clip(home_prob, 0.02, 0.98))
+    rmse = float(u.get("calibration_rmse", DEFAULT_CALIBRATION_RMSE))
+    comp["calibration"] = rmse / (p * (1.0 - p))
+    others = [float(x) for x in other_logits]
+    comp["disagreement"] = float(np.std(others + [float(_logit(home_prob))])) if others else 0.0
+    return comp
+
+
+def probability_interval(artifact: dict, features: pd.DataFrame, home_prob: float, other_probs: Iterable[float] = (),
+                         z: float = 1.2816) -> dict:
+    """Per-game interval for P(home win): ``logit(p) +/- z * sqrt(sum of the component variances)``."""
+    comp = uncertainty_components(artifact, features, home_prob, [float(_logit(q)) for q in other_probs])
+    se = float(np.sqrt(sum(v * v for v in comp.values())))
+    centre = float(_logit(home_prob))
+    low = float(1.0 / (1.0 + np.exp(-(centre - z * se))))
+    high = float(1.0 / (1.0 + np.exp(-(centre + z * se))))
+    return {"low": low, "high": high, "logit_se": se, "components": {k: round(v, 4) for k, v in comp.items()}}
+
+
 def explain(artifact: dict, features: Dict[str, float], top_n: int = 10) -> dict:
     """Per-feature contributions to the home team's logit (positive = favors the home team).
 

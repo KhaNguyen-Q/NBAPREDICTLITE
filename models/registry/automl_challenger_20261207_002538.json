@@ -1,0 +1,163 @@
+{
+  "model_name": "automl_challenger",
+  "model_path": "models/automl_challenger.pkl",
+  "task_type": "game_home_win_probability",
+  "dataset_path": "data/processed/games_with_features.csv",
+  "feature_count": 25,
+  "feature_columns": [
+    "pts_last5_diff",
+    "pts_last10_diff",
+    "reb_last5_diff",
+    "reb_last10_diff",
+    "ast_last5_diff",
+    "ast_last10_diff",
+    "fg_pct_last5_diff",
+    "fg_pct_last10_diff",
+    "fg3_pct_last5_diff",
+    "fg3_pct_last10_diff",
+    "ft_pct_last5_diff",
+    "ft_pct_last10_diff",
+    "plus_minus_last5_diff",
+    "plus_minus_last10_diff",
+    "win_streak_diff",
+    "home_rest_days",
+    "away_rest_days",
+    "home_back_to_back",
+    "away_back_to_back",
+    "home_travel_distance",
+    "away_travel_distance",
+    "home_timezone_shift",
+    "away_timezone_shift",
+    "home_fatigue_index",
+    "away_fatigue_index"
+  ],
+  "metrics": {
+    "holdout": {
+      "accuracy": 0.65,
+      "log_loss": 0.6062693825838067,
+      "brier_score": 0.2097547353778171,
+      "roc_auc": 0.719719298245614
+    },
+    "holdout_uncalibrated": {
+      "accuracy": 0.6514705882352941,
+      "log_loss": 0.6064996492163728,
+      "brier_score": 0.20974336378009348,
+      "roc_auc": 0.719719298245614
+    },
+    "calibration_window": {
+      "accuracy": 0.6317427385892116,
+      "log_loss": 0.639153328770642,
+      "brier_score": 0.22446599176394652,
+      "roc_auc": 0.6769076017915132
+    },
+    "home_rate_reference": {
+      "accuracy": 0.5588235294117647,
+      "log_loss": 0.6862198239367965,
+      "brier_score": 0.2465442881671948,
+      "roc_auc": 0.5,
+      "home_win_rate": 0.5567032040472175
+    },
+    "holdout_by_season": {
+      "2025-26": {
+        "accuracy": 0.7037037037037037,
+        "log_loss": 0.5657489550312351,
+        "brier_score": 0.19111980450155538,
+        "roc_auc": 0.7696005416384563,
+        "games": 351
+      },
+      "2026-27": {
+        "accuracy": 0.5927051671732523,
+        "log_loss": 0.6494993827994682,
+        "brier_score": 0.2296357710543152,
+        "roc_auc": 0.6630547337278107,
+        "games": 329
+      }
+    },
+    "rolling_cv": [
+      {
+        "accuracy": 0.6320396848555588,
+        "log_loss": 0.6372652102109454,
+        "brier_score": 0.2234015641253695,
+        "roc_auc": 0.6856127069380715,
+        "fold": "fold_1_split_2023-11-16"
+      },
+      {
+        "accuracy": 0.6412614980289093,
+        "log_loss": 0.6331686171422852,
+        "brier_score": 0.22150486889759521,
+        "roc_auc": 0.6903857485991267,
+        "fold": "fold_2_split_2024-05-25"
+      },
+      {
+        "accuracy": 0.6295585412667947,
+        "log_loss": 0.6445773749521441,
+        "brier_score": 0.22694121486381458,
+        "roc_auc": 0.6680152626421593,
+        "fold": "fold_3_split_2025-04-19"
+      }
+    ],
+    "calibration": {
+      "ece": 0.05346740194647173,
+      "bins": 10,
+      "path": "reports/calibration_automl_challenger.csv"
+    },
+    "winner": "logreg_l2",
+    "leaderboard": [
+      {
+        "model_name": "logreg_l2",
+        "avg_metrics": {
+          "accuracy": 0.6342865747170876,
+          "roc_auc": 0.6813379060597858,
+          "log_loss": 0.6383370674351249,
+          "brier_score": 0.22394921596225978
+        },
+        "score": 0.7727065970124807
+      },
+      {
+        "model_name": "xgb_compact",
+        "avg_metrics": {
+          "accuracy": 0.6258328477710715,
+          "roc_auc": 0.671791955586353,
+          "log_loss": 0.6439960956668127,
+          "brier_score": 0.22645209745015946
+        },
+        "score": 0.7798673541369083
+      },
+      {
+        "model_name": "histgbdt",
+        "avg_metrics": {
+          "accuracy": 0.6102666827306625,
+          "roc_auc": 0.6564309317623668,
+          "log_loss": 0.6526450620877385,
+          "brier_score": 0.2303522174131314
+        },
+        "score": 0.7908563925356173
+      }
+    ]
+  },
+  "split": {
+    "train": [
+      "2022-01-01",
+      "2025-06-05",
+      4744
+    ],
+    "calibration": [
+      "2025-06-08",
+      "2026-03-09",
+      964
+    ],
+    "test": [
+      "2026-03-10",
+      "2026-12-05",
+      680
+    ],
+    "id": "9e389dd4e6c8"
+  },
+  "trained_at": "2026-12-07T00:25:37.955227+00:00",
+  "kind": "game_win_probability",
+  "leak_free": true,
+  "split_id": "9e389dd4e6c8",
+  "calibration_method": "platt",
+  "train_rows": 4744,
+  "test_rows": 680
+}

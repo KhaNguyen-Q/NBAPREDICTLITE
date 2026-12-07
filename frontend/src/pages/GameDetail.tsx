@@ -15,6 +15,7 @@ import { DetailFeedSkeleton } from '../components/PageSkeleton'
 import PlayerPhoto from '../components/PlayerPhoto'
 import Reveal from '../components/Reveal'
 import Sheet from '../components/Sheet'
+import { duplicateModelNote, modelOptionsFrom, resolveModelChoice, useModelCatalog } from '../hooks/useModelOptions'
 import TeamLogo from '../components/TeamLogo'
 import { confidenceBand, formatNumber, formatPct } from '../format'
 import {
@@ -434,7 +435,10 @@ export default function GameDetail() {
   const [searchParams, setSearchParams] = useSearchParams()
   const homeId = Number(searchParams.get('home'))
   const awayId = Number(searchParams.get('away'))
-  const model = (searchParams.get('model') as ModelChoice) || defaultModel()
+  const modelCatalog = useModelCatalog()
+  const modelOptions = modelOptionsFrom(modelCatalog)
+  // An old ?model=baseline link resolves to Champion when the champion is that same model.
+  const model = resolveModelChoice((searchParams.get('model') as ModelChoice) || defaultModel(), modelCatalog)
 
   const [result, setResult] = useState<TeamPredictionResponse | null>(null)
   const [liveGame, setLiveGame] = useState<LiveGame | null>(null)
@@ -694,14 +698,17 @@ export default function GameDetail() {
             onChange={(e) => onModelChange(e.target.value as ModelChoice)}
             disabled={showingLiveBox}
           >
-            <option value="champion">Champion</option>
-            <option value="tree">Tree</option>
-            <option value="baseline">Baseline</option>
+            {modelOptions.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
           </select>
         </label>
+        {duplicateModelNote(modelCatalog) && <p className="rail-meta">{duplicateModelNote(modelCatalog)}</p>}
         {summary && (
           <p className="rail-meta">
-            Edge {summary.band} · {formatPct(summary.edge)} · {summary.favored}
+            {summary.band} edge · {formatPct(summary.edge)} · {summary.favored}
           </p>
         )}
         <p className="rail-meta">
@@ -849,7 +856,7 @@ export default function GameDetail() {
                 <p className="prob-value">{summary ? formatPct(summary.winProb) : '—'}</p>
                 <p className="muted">
                   {summary
-                    ? `${summary.band} on ${summary.favored} · edge ${formatPct(summary.edge)}`
+                    ? `${summary.band} edge on ${summary.favored} · ${formatPct(summary.edge)} gap`
                     : '—'}
                 </p>
               </article>
@@ -857,9 +864,10 @@ export default function GameDetail() {
 
             {report.home_win_ci_low != null && report.home_win_ci_high != null && (
               <p className="muted ci-line">
-                Home win CI {formatPct(report.home_win_ci_low)} – {formatPct(report.home_win_ci_high)}
-                {report.model_spread_std != null
-                  ? ` (spread σ ${formatNumber(report.model_spread_std, 3)})`
+                Home win range ({Math.round((report.interval_level ?? 0.8) * 100)}%) {formatPct(report.home_win_ci_low)} –{' '}
+                {formatPct(report.home_win_ci_high)}
+                {report.model_spread_std
+                  ? ` · models disagree by σ ${formatNumber(report.model_spread_std, 3)}`
                   : ''}
               </p>
             )}
