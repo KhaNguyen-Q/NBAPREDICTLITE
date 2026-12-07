@@ -1,5 +1,5 @@
 /**
- * Court Line · NBA — interactive UI smoke test (Playwright headless Chromium).
+ * Court Oracle · NBA — interactive UI smoke test (Playwright headless Chromium).
  * Run: node scripts/smoke-ui.mjs
  */
 import { chromium } from 'playwright'

@@ -1,7 +1,7 @@
 import { cn } from '../lib/utils'
 import { Skeleton } from './ui/skeleton'
 
-/** Full-app loading root shaped like Court Line (nav + feed + rail). */
+/** Full-app loading root shaped like Court Oracle (nav + feed + rail). */
 export function PageSkeleton({
   variant = 'home',
   className,

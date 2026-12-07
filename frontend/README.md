@@ -1,4 +1,4 @@
-# Court Line (public React UI)
+# Court Oracle (public React UI)
 
 Vite + React + TypeScript front end for the NBA prediction slate. Talks to the shared FastAPI (`api/main.py`). Monitoring, pipeline status, smoke tests, and calibration stay in Streamlit (`streamlit_app.py`).
 

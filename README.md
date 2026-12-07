@@ -1,4 +1,4 @@
-# NBA Prediction Project
+# NBA Prediction Project (Court Oracle)
 
 ## Project Overview
 

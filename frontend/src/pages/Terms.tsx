@@ -4,7 +4,7 @@ import LatestNewsWidget from '../components/LatestNewsWidget'
 import { useDocumentMeta } from '../hooks/useDocumentMeta'
 
 export default function Terms() {
-  useDocumentMeta({ title: 'Terms', description: 'Terms of use for Court Line, an NBA prediction demo.' })
+  useDocumentMeta({ title: 'Terms', description: 'Terms of use for Court Oracle, an NBA prediction demo.' })
   return (
     <AppShell
       rightRail={
@@ -12,7 +12,7 @@ export default function Terms() {
           <LatestNewsWidget />
           <div className="rail-card">
             <h2>Legal</h2>
-            <p className="muted">Terms of use for the Court Line demo.</p>
+            <p className="muted">Terms of use for the Court Oracle demo.</p>
           </div>
         </>
       }
@@ -27,8 +27,8 @@ export default function Terms() {
         <section>
           <h2>Acceptance</h2>
           <p>
-            By using Court Line you agree to these terms. If you do not agree, do not use the
-            demo. Court Line provides experimental sports analytics for education and product
+            By using Court Oracle you agree to these terms. If you do not agree, do not use the
+            demo. Court Oracle provides experimental sports analytics for education and product
             exploration.
           </p>
         </section>
@@ -36,7 +36,7 @@ export default function Terms() {
         <section>
           <h2>Not official · not advice</h2>
           <p>
-            Court Line is not affiliated with, endorsed by, or sponsored by the National Basketball
+            Court Oracle is not affiliated with, endorsed by, or sponsored by the National Basketball
             Association or its teams. Predictions, projections, and “fair” moneylines are model
             outputs for illustration only. They are not betting advice, financial advice, or a
             guarantee of future results.
@@ -47,7 +47,7 @@ export default function Terms() {
           <h2>Acceptable use</h2>
           <ul>
             <li>Do not abuse the API with automated scraping that harms service availability.</li>
-            <li>Do not misrepresent Court Line outputs as official NBA statistics or odds.</li>
+            <li>Do not misrepresent Court Oracle outputs as official NBA statistics or odds.</li>
             <li>Do not use the demo to violate applicable laws in your jurisdiction.</li>
           </ul>
         </section>
@@ -72,7 +72,7 @@ export default function Terms() {
         <section>
           <h2>Limitation of liability</h2>
           <p>
-            To the fullest extent permitted by law, Court Line and its contributors are not liable
+            To the fullest extent permitted by law, Court Oracle and its contributors are not liable
             for any losses arising from use of predictions, downtime, or reliance on displayed
             odds-style figures.
           </p>

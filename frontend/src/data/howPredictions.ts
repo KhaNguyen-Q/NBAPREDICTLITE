@@ -6,7 +6,7 @@ export const HOW_PREDICTIONS_SECTIONS: Array<{ heading: string; body: string }> 
   {
     heading: 'What you see on a game page',
     body:
-      'Court Line estimates each team’s chance to win, optional confidence bands, player minute/point/rebound/assist projections, and a short game brief. Live or finished games show box scores instead of running a fresh model call.',
+      'Court Oracle estimates each team’s chance to win, optional confidence bands, player minute/point/rebound/assist projections, and a short game brief. Live or finished games show box scores instead of running a fresh model call.',
   },
   {
     heading: 'Champion, Tree, and Baseline',
@@ -21,7 +21,7 @@ export const HOW_PREDICTIONS_SECTIONS: Array<{ heading: string; body: string }> 
   {
     heading: 'Player projections',
     body:
-      'When the player model is loaded, individuals get distinct minute and counting-stat projections. If coverage is thin, Court Line falls back to role-weighted recent form (not an equal split across the roster) and may redistribute minutes when someone is out.',
+      'When the player model is loaded, individuals get distinct minute and counting-stat projections. If coverage is thin, Court Oracle falls back to role-weighted recent form (not an equal split across the roster) and may redistribute minutes when someone is out.',
   },
   {
     heading: 'What this is not',

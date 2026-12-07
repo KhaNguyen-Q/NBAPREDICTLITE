@@ -1,1 +1,1 @@
-"""NBA Prediction API package."""
+"""Court Oracle API package."""

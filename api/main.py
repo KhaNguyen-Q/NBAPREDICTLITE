@@ -55,7 +55,8 @@ def _api_docs_enabled() -> bool:
 
 _DOCS_ENABLED = _api_docs_enabled()
 app = FastAPI(
-    title='NBA Prediction API',
+    title='Court Oracle API',
+    description='NBA win-probability slate, player projections and explainability behind Court Oracle.',
     version='0.1.0',
     docs_url='/docs' if _DOCS_ENABLED else None,
     redoc_url='/redoc' if _DOCS_ENABLED else None,
