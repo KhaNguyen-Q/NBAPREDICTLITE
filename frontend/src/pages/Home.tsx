@@ -415,7 +415,6 @@ export default function Home() {
             ))}
           </select>
         </label>
-        {duplicateModelNote(modelCatalog) && <p className="rail-meta">{duplicateModelNote(modelCatalog)}</p>}
       </div>
       <TopPredictionsWidget games={games} model={model} />
       <LatestNewsWidget />

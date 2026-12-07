@@ -1,0 +1,43 @@
+# Render Blueprint: read-only FastAPI prediction service.
+# Data and models are pulled from Cloudflare R2 at startup and every ARTIFACT_SYNC_MINUTES;
+# GitHub Actions (data-refresh.yml, model-retrain.yml) publish new releases to R2.
+# Spec: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: nba-predictor-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Free instances spin down after ~15 min idle; the first request after that is a slow
+    # cold start (container boot + R2 pull). Upgrade to a paid plan (e.g. starter) to avoid it.
+    plan: free
+    region: ohio
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      - key: SERVE_PROFILE
+        value: web
+      - key: STRICT_STARTUP_CHECKS
+        value: "1"
+      - key: LOAD_PLAYER_MODEL
+        value: "1"
+      - key: ARTIFACT_SYNC_MINUTES
+        value: "15"
+      - key: REFRESH_SCHEDULE_ON_STARTUP
+        value: "0"
+      # Comma-separated, e.g. https://<app>.vercel.app
+      - key: CORS_ORIGINS
+        sync: false
+      # Use a read-only R2 API token here; only GitHub Actions gets read-write.
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET
+        sync: false
+      # Postgres for the prediction log (e.g. Neon, keep ?sslmode=require). Unset = reports/prediction_log.csv,
+      # which is lost on every restart of the free instance.
+      - key: DATABASE_URL
+        sync: false
