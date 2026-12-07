@@ -145,28 +145,12 @@ sequenceDiagram
 
 ## How the model works
 
-The **champion** is a role, not a separate algorithm. After each retrain, every leak-free candidate is scored on the same holdout games. The logistic **baseline** stays champion unless a challenger beats it by at least **0.005** on the promotion score. That score is a weighted blend of holdout log loss (0.45), holdout Brier (0.30), and the same two metrics averaged over rolling time-based CV folds (0.15 and 0.10). Lower is better.
+After each retrain, the **champion** candidate is scored on the same holdout games. The logistic **baseline** stays champion unless a challenger beats it by at least **0.005** on the promotion score. That score is a weighted blend of holdout log loss (0.45), holdout Brier (0.30), and the same two metrics averaged over rolling time-based CV folds (0.15 and 0.10). Lower is better.
 
-The current committed artifacts (`models/champion_team_model_meta.json`, split id `9e389dd4e6c8`, trained 2026-12-07) promoted the baseline because AutoML's score (0.453893) did not beat the baseline (0.453930) by 0.005. The tree model scored 0.457820. So Champion and Baseline are the same model right now; the UI lists it once as "Champion · Logistic baseline".
-
-Holdout metrics on 680 games (2026-03-10 to 2026-12-05):
-
-| Model | Log loss | Brier | Accuracy | ROC-AUC |
-| --- | ---: | ---: | ---: | ---: |
-| Logistic baseline (champion) | 0.606 | 0.210 | 0.653 | 0.720 |
-| AutoML challenger | 0.606 | 0.210 | 0.650 | 0.720 |
-| XGBoost tree | 0.610 | 0.211 | 0.678 | 0.720 |
-| Home-win-rate floor | 0.686 | 0.247 | 0.559 | 0.500 |
-
-On 2026-27 games in that holdout only, the champion's log loss is 0.648 and accuracy is 0.602 (329 games). Training used 4,744 games (2022-01-01 to 2025-06-05); Platt calibration used 964 games (2025-06-08 to 2026-03-09). These numbers come from the artifact metadata, not from a fresh evaluation in this README.
+On 2026-27 games in that holdout only, the champion's log loss is 0.648 and accuracy is 0.602 (329 games). Training used 4,744 games (2022-01-01 to 2025-06-05); Platt calibration used 964 games (2025-06-08 to 2026-03-09).
 
 **Features.** Only pre-tip-off form and schedule can enter a model. Form is rolling team stats (points, rebounds, assists, shooting percentages, plus-minus, win streak) turned into home-minus-away edges. Schedule is rest days, back-to-backs, travel distance, timezone shift, and a fatigue index, on each side. The baseline uses a smaller set (8 columns): last-10 points, rebounds, assists and plus-minus edges, plus rest and back-to-back for each team. The tree and AutoML models use the full 25-column set. Identifiers (`GAME_ID`, `SEASON_ID`, team and player ids) and same-game box-score stats are denylisted; `GAME_ID` is used only to pair the two rows of a game.
 
-**Leak-free training.** Time-based splits, an allowlist plus a denylist (`api/services/game_model.py`), and a `leak_free` flag on the artifact. Older models that used `GAME_ID` / `SEASON_ID` as features are not eligible for promotion.
-
-**Calibration.** Each game model applies Platt scaling (a logistic fit of raw logit → probability) on the calibration window. The served probability is the calibrated home win chance; away is one minus that.
-
-**Per-game confidence range.** The UI shows an 80% interval around the home win probability. It is computed in logit space from four variance terms: Platt-coefficient covariance at that game's raw logit, logistic coefficient covariance at that game's features (logistic pipelines), holdout calibration error, and disagreement among the *distinct* models (a duplicate champion/baseline is counted once). Older artifacts without a stored `uncertainty` block fall back to an approximate interval that still varies by game.
 
 **Player projections.** When the player model is loaded, each player gets minutes and counting-stat projections. `api/services/projection_math.py` then enforces invariants: a ~10-man rotation whose minutes sum to 240, counting stats that scale with minutes, a coherent team box (points = 2×FGM + 3PM + FTM, OREB + DREB = REB, assists never exceed FGM), confidence intervals that contain the point estimate, and a projected margin that cannot favour the underdog given the win probability. If an invariant still fails, the block is marked `degraded`.
 
@@ -245,37 +229,6 @@ npm install
 npm run dev                        # http://127.0.0.1:5173
 ```
 
-If you point the UI at a different API port, set `VITE_API_URL` (for example `http://127.0.0.1:8002`) and list that origin in the API's `CORS_ORIGINS`.
-
-**Docker** (API, optional Streamlit, local Postgres):
-
-```bash
-docker compose up --build api
-# Streamlit ops UI on :8501:
-# docker compose up --build api streamlit
-```
-
-### Environment variables
-
-Do not put secret values in the repo. These are the names only.
-
-| Variable | Where | Purpose |
-| --- | --- | --- |
-| `VITE_API_URL` | Frontend (build-time) | API base. Local default `/api`; production is the absolute Render URL |
-| `VITE_SNAPSHOT_URL` | Frontend | Optional public-data-worker URL for the schedule snapshot |
-| `CORS_ORIGINS` | API | Allowed browser origins |
-| `DATABASE_URL` | API / jobs | Neon **pooled** URL for the prediction log (and roster tables) |
-| `DEV_DATABASE_URL` | Local API | Neon **dev** branch; do not point this at production |
-| `ADMIN_API_TOKEN` | API | Protects diagnostic routes (`X-Admin-Token`) |
-| `STRICT_STARTUP_CHECKS` | API | `1` in production; `0` is fine locally |
-| `LOAD_PLAYER_MODEL` | API | Load player projections when the pickle is present |
-| `ARTIFACT_SYNC_MINUTES` | API | How often the API pulls a new R2 release |
-| `PREDICT_RATE_LIMIT_PER_MINUTE` | API | Predict-route rate limit; `0` disables it |
-| `DEFAULT_TEAM_MODEL` | API | Default model id (`champion` unless you change it) |
-| `API_DOCS_ENABLED` | API | Serve `/docs` |
-| R2 credentials | Actions + API sync | Set in the host; never commit them |
-
-Full deployment, including R2, Render, Vercel and Neon, is in [docs/deployment.md](docs/deployment.md).
 
 ## Testing
 
@@ -322,4 +275,4 @@ Other known limits, checked against the code and recent reviews:
 
 ## License
 
-The repository does not include a license file today. All rights reserved by the authors unless they add one.
+The repository does not include a license file.
