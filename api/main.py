@@ -3,7 +3,7 @@ import logging
 import math
 import os
 import threading
-from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, wait as futures_wait
 import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
@@ -86,6 +86,7 @@ app.add_middleware(
 _CACHE_RULES = (
     (re.compile(r'^/upcoming-games$'), 'public, max-age=300, stale-while-revalidate=3600'),
     (re.compile(r'^/models$'), 'public, max-age=300, stale-while-revalidate=3600'),
+    (re.compile(r'^/predict/slate$'), 'public, max-age=60, stale-while-revalidate=300'),
     (re.compile(r'^/standings$'), 'public, max-age=600, stale-while-revalidate=3600'),
     (re.compile(r'^/games/live$'), 'public, max-age=60, stale-while-revalidate=60'),
     (re.compile(r'^/games/live/[^/]+/boxscore$'), 'public, max-age=30, stale-while-revalidate=30'),
@@ -2519,12 +2520,12 @@ def _projection_placeholder(status: str, note: str):
     return {'home': dict(block), 'away': dict(block)}
 
 
-def _projected_player_performance(home_team_id, away_team_id, home_row, away_row, game_id, game_date):
-    """Return (payload, status) where status is ready | pending | error. Never blocks past the budget."""
+def _begin_projected_player_performance(home_team_id, away_team_id, home_row, away_row, game_id, game_date):
+    """Return (cached_payload, None) or (None, Future). Never waits."""
     key = _projection_cache_key(home_team_id, away_team_id, game_id, game_date)
     cached = CACHE.get(key)
     if cached is not None:
-        return cached, 'ready'
+        return cached, None
 
     with _inflight_lock:
         future = _inflight_projections.get(key)
@@ -2542,7 +2543,16 @@ def _projected_player_performance(home_team_id, away_team_id, home_row, away_row
                     CACHE.set(cache_key, done.result(), PLAYER_PROJECTION_CACHE_SECONDS)
 
             future.add_done_callback(_finish)
+    return None, future
 
+
+def _projected_player_performance(home_team_id, away_team_id, home_row, away_row, game_id, game_date):
+    """Return (payload, status) where status is ready | pending | error. Never blocks past the budget."""
+    cached, future = _begin_projected_player_performance(
+        home_team_id, away_team_id, home_row, away_row, game_id, game_date,
+    )
+    if cached is not None:
+        return cached, 'ready'
     try:
         return future.result(timeout=PLAYER_PROJECTION_TIMEOUT_SECONDS), 'ready'
     except FuturesTimeoutError:
@@ -2660,6 +2670,158 @@ def _matchup_explanation(model_choice: str, model, scored: dict, top_n: int = 10
         _prediction_explanation(model_choice, model, scored['home_features'], top_n=top_n),
         _prediction_explanation(model_choice, model, scored['away_features'], top_n=top_n),
     )
+
+
+
+# --- Slate batch: one request for the Top Predictions widget -----------------------------
+# Scores every upcoming game once, shares the loaded feature frame, skips headlines and
+# the prediction log, and waits a single short budget for player projections so the
+# home page does not fan out N /predict/team calls.
+SLATE_PROJECTION_TIMEOUT_SECONDS = float(os.environ.get("SLATE_PROJECTION_TIMEOUT_SECONDS", "8"))
+SLATE_CACHE_SECONDS = float(os.environ.get("SLATE_CACHE_SECONDS", "120"))
+
+
+def _team_abbr_from_id(team_id, fallback=None):
+    try:
+        profile = find_team_profile(team_id=int(team_id))
+    except Exception:
+        profile = None
+    if profile and profile.get('abbreviation'):
+        return str(profile['abbreviation'])
+    return fallback
+
+
+def _enrich_slate_recommendation(rec, game, home_team_id, away_team_id):
+    if not rec:
+        return None
+    out = dict(rec)
+    side = str(out.get('team_side') or '')
+    if side == 'home':
+        team_id = int(home_team_id)
+        fallback = game.get('home_team_abbr')
+    elif side == 'away':
+        team_id = int(away_team_id)
+        fallback = game.get('away_team_abbr')
+    else:
+        team_id = None
+        fallback = None
+    out['team_id'] = team_id
+    out['team_abbr'] = _team_abbr_from_id(team_id, fallback) if team_id is not None else fallback
+    out['game_id'] = str(game['game_id'])
+    out['home_team_id'] = int(home_team_id)
+    out['away_team_id'] = int(away_team_id)
+    return out
+
+
+def _slate_score_game(game, model_choice, model, inference_df):
+    """Compact prediction for one slate row, or None if features are missing."""
+    home_team_id = int(game['home_team_id'])
+    away_team_id = int(game['away_team_id'])
+    game_id = str(game['game_id'])
+    home_row = _inference_team_row(inference_df, game_id, home_team_id)
+    away_row = _inference_team_row(inference_df, game_id, away_team_id)
+    if home_row is None or away_row is None:
+        return None
+    try:
+        scored = _score_matchup(model_choice, model, home_row, away_row, home_team_id, away_team_id)
+    except Exception as exc:
+        print(f"Warning: slate score failed for GAME_ID={game_id}: {exc!r}", flush=True)
+        return None
+    home_prob, away_prob = scored['home_prob'], scored['away_prob']
+    home_abbr = game.get('home_team_abbr') or _team_abbr_from_id(home_team_id)
+    away_abbr = game.get('away_team_abbr') or _team_abbr_from_id(away_team_id)
+    entry = {
+        'game_id': game_id,
+        'game_date': game.get('game_date'),
+        'home_team_id': home_team_id,
+        'away_team_id': away_team_id,
+        'home_team_abbr': home_abbr,
+        'away_team_abbr': away_abbr,
+        'home_win_probability': round(float(home_prob), 6),
+        'away_win_probability': round(float(away_prob), 6),
+        'home_fair_moneyline': _american_price_from_probability(home_prob),
+        'away_fair_moneyline': _american_price_from_probability(away_prob),
+        'model': model_choice,
+        'projection_status': 'pending',
+        'projection_summary': None,
+        'top_recommendation': None,
+        '_home_row': home_row,
+        '_away_row': away_row,
+    }
+    return entry
+
+
+def _attach_slate_projections(entries, timeout_seconds):
+    started = []
+    for entry in entries:
+        cached, future = _begin_projected_player_performance(
+            entry['home_team_id'], entry['away_team_id'],
+            entry['_home_row'], entry['_away_row'],
+            entry['game_id'], entry.get('game_date'),
+        )
+        started.append((entry, cached, future))
+    pending = [fut for _, cached, fut in started if fut is not None]
+    if pending and timeout_seconds > 0:
+        futures_wait(pending, timeout=timeout_seconds)
+    for entry, cached, future in started:
+        payload, status = None, 'pending'
+        if cached is not None:
+            payload, status = cached, 'ready'
+        elif future is not None and future.done():
+            exc = future.exception()
+            if exc is None:
+                payload, status = future.result(), 'ready'
+            else:
+                print(f"Warning: slate projection failed for GAME_ID={entry['game_id']}: {exc!r}", flush=True)
+                payload, status = None, 'error'
+        entry['projection_status'] = status
+        if status == 'ready' and payload:
+            summary = _projection_summary(payload, entry['home_win_probability'])
+            entry['projection_summary'] = summary or None
+            entry['top_recommendation'] = _enrich_slate_recommendation(
+                _top_stat_recommendation(payload), entry, entry['home_team_id'], entry['away_team_id'],
+            )
+        entry.pop('_home_row', None)
+        entry.pop('_away_row', None)
+
+
+@app.get('/predict/slate', dependencies=[Depends(enforce_predict_rate_limit)])
+def predict_slate(model: Optional[str] = None, limit: int = 20):
+    """Batch predictions for the home-page Top Predictions widget.
+
+    One feature-frame load, no headlines, no prediction-log writes. Games whose
+    inference features are missing are skipped. Player projections share one
+    short time budget; recommendations and projected totals are omitted when
+    they are not ready rather than invented.
+    """
+    limit = max(1, min(int(limit), 50))
+    model_choice, model_obj = _resolve_model(model or DEFAULT_TEAM_MODEL)
+    signature = frame_cache.data_signature(INFERENCE_FEATURES_PATH, UPCOMING_GAMES_PATH)
+    cache_key = f"predict-slate:{model_choice}:{limit}:{signature}:{id(model_obj)}"
+    cached = CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    games = _upcoming_games_payload(limit=limit)
+    inference_df = _load_inference_features_df()
+    entries = []
+    skipped = 0
+    for game in games:
+        entry = _slate_score_game(game, model_choice, model_obj, inference_df)
+        if entry is None:
+            skipped += 1
+            continue
+        entries.append(entry)
+    _attach_slate_projections(entries, SLATE_PROJECTION_TIMEOUT_SECONDS)
+    payload = {
+        'model': model_choice,
+        'model_label': _model_label(model_obj),
+        'games': entries,
+        'skipped': skipped,
+        'logged': False,
+    }
+    CACHE.set(cache_key, payload, SLATE_CACHE_SECONDS)
+    return payload
 
 
 @app.post('/predict/team', dependencies=[Depends(enforce_predict_rate_limit)])

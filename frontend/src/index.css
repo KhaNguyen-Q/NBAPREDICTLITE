@@ -1982,6 +1982,23 @@ select {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--blue) 35%, transparent);
 }
 
+.sample-banner {
+  margin: 0 0 0.55rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: var(--radius, 8px);
+  background: color-mix(in srgb, #f7b928 16%, var(--bg-soft));
+  color: var(--ink);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.pred-sub {
+  margin: 0.15rem 0 0;
+  color: var(--ink-soft);
+  font-size: 0.75rem;
+}
+
+
 .pred-logos {
   display: flex;
   flex-direction: column;
