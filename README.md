@@ -25,6 +25,10 @@
 
 The public UI is a Vite + React app on Vercel ([nbapredictlite.vercel.app](https://nbapredictlite.vercel.app/)). It talks to a FastAPI service on Render (`nbapredictlite.onrender.com`). Production data and model artifacts are published to a Cloudflare R2 bucket; the API pulls them on a timer. Predictions can be logged to Neon Postgres. This is a demo analytics app, not an official NBA product and not betting advice.
 
+## Git Diagram
+
+[![Architecture diagram of khanguyen-q/nbapredictlite](https://gitdiagram.com/khanguyen-q/nbapredictlite/diagram.png)](https://gitdiagram.com/khanguyen-q/nbapredictlite?utm_source=readme&utm_medium=picture)
+
 ## Screenshots
 
 <p align="center">
