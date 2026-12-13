@@ -11,6 +11,7 @@ ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
+from api.services.espn_common import resolve_team
 from scripts.team_utils import find_team_profile, is_nba_team_by_id
 
 
@@ -100,11 +101,18 @@ def _fallback_from_espn(days_ahead):
             )
             home = None
             away = None
+            unresolved = []
             for comp in competitors:
                 team_info = comp.get("team", {}) or {}
-                abbr = str(team_info.get("abbreviation", "")).upper()
-                profile = find_team_profile(abbreviation=abbr)
-                if not profile:
+                # ESPN uses its own codes for six teams (NO, SA, GS, NY, UTAH, WSH).
+                # resolve_team applies the shared alias map and falls back to the team name,
+                # so those games are not silently dropped from the schedule.
+                profile = resolve_team(
+                    abbr=team_info.get("abbreviation"),
+                    team_name=team_info.get("displayName"),
+                )
+                if not profile or profile.get("team_id") is None:
+                    unresolved.append(str(team_info.get("abbreviation") or team_info.get("displayName") or "?"))
                     continue
                 item = {
                     "team_id": int(profile["team_id"]),
@@ -115,6 +123,11 @@ def _fallback_from_espn(days_ahead):
                 elif str(comp.get("homeAway", "")).lower() == "away":
                     away = item
             if not home or not away:
+                if unresolved:
+                    print(
+                        f"Warning: ESPN schedule fallback skipped event {event.get('id')} on {date_key}; "
+                        f"unresolved team(s): {', '.join(unresolved)}"
+                    )
                 continue
             rows.append({
                 "GAME_ID": str(event.get("id", f"ESPN_{away['team_id']}_{home['team_id']}_{date_key}")),
