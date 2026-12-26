@@ -35,6 +35,8 @@ RELEASE_MANIFEST_NAME = "manifest.json"
 # Served without auth by public-data-worker; never put anything private under this prefix.
 PUBLIC_PREFIX = "public/"
 UPCOMING_SNAPSHOT_KEY = PUBLIC_PREFIX + "upcoming_games.json"
+NEWS_SNAPSHOT_KEY = PUBLIC_PREFIX + "news.json"
+NEWS_SNAPSHOT_FILE = "data/raw/news_latest.json"
 
 
 class R2SyncError(RuntimeError):
@@ -243,6 +245,32 @@ def publish_public_snapshot(root: Path = REPO_ROOT, data_version: str | None = N
         CacheControl="public, max-age=300",
     )
     _log(f"published {UPCOMING_SNAPSHOT_KEY}: {len(snapshot['games'])} games")
+    return snapshot
+
+
+def publish_public_news(root: Path = REPO_ROOT, client=None) -> dict | None:
+    """Copy the news snapshot to public/news.json. Leaves the previous public copy if none exists."""
+    path = Path(root) / NEWS_SNAPSHOT_FILE
+    if not path.is_file():
+        _log(f"no {NEWS_SNAPSHOT_FILE}; leaving {NEWS_SNAPSHOT_KEY} unchanged")
+        return None
+    try:
+        snapshot = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        _log(f"warning: could not read {NEWS_SNAPSHOT_FILE}: {exc}; leaving {NEWS_SNAPSHOT_KEY} unchanged")
+        return None
+    if not isinstance(snapshot, dict) or not snapshot.get("items"):
+        _log(f"{NEWS_SNAPSHOT_FILE} has no headlines; leaving {NEWS_SNAPSHOT_KEY} unchanged")
+        return None
+    client = client or get_client()
+    client.put_object(
+        Bucket=get_bucket(),
+        Key=NEWS_SNAPSHOT_KEY,
+        Body=json.dumps(snapshot, separators=(",", ":"), ensure_ascii=False).encode("utf-8"),
+        ContentType="application/json",
+        CacheControl="public, max-age=300",
+    )
+    _log(f"published {NEWS_SNAPSHOT_KEY}: {len(snapshot['items'])} headlines")
     return snapshot
 
 
@@ -513,7 +541,13 @@ def main(argv: list[str] | None = None) -> int:
                     json.dump(snapshot, fh, separators=(",", ":"))
             else:
                 snapshot = publish_public_snapshot(Path(args.root), data_version=args.data_version)
-            print(json.dumps({"key": UPCOMING_SNAPSHOT_KEY, "games": len(snapshot["games"])}, indent=2))
+                news = publish_public_news(Path(args.root))
+            print(json.dumps({
+                "key": UPCOMING_SNAPSHOT_KEY,
+                "games": len(snapshot["games"]),
+                "news_key": NEWS_SNAPSHOT_KEY,
+                "news_items": len(news["items"]) if news else 0,
+            }, indent=2))
         elif args.command == "pull":
             client = get_client()
             for channel in _channels_arg(args.channel):

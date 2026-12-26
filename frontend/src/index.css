@@ -2048,6 +2048,20 @@ select {
   font-size: 0.72rem;
 }
 
+.news-logo {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+}
+
+.news-empty {
+  margin: 0.25rem 0 0;
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+}
+
 .top-pick .player-avatar {
   border-radius: 50%;
 }

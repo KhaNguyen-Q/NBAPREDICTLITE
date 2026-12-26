@@ -88,6 +88,7 @@ _CACHE_RULES = (
     (re.compile(r'^/models$'), 'public, max-age=300, stale-while-revalidate=3600'),
     (re.compile(r'^/predict/slate$'), 'public, max-age=60, stale-while-revalidate=300'),
     (re.compile(r'^/standings$'), 'public, max-age=600, stale-while-revalidate=3600'),
+    (re.compile(r'^/news$'), 'public, max-age=300, stale-while-revalidate=3600'),
     (re.compile(r'^/games/live$'), 'public, max-age=60, stale-while-revalidate=60'),
     (re.compile(r'^/games/live/[^/]+/boxscore$'), 'public, max-age=30, stale-while-revalidate=30'),
     (re.compile(r'^/players/\d+/photo$'), 'public, max-age=86400, stale-while-revalidate=604800'),
@@ -2405,6 +2406,51 @@ def pipeline_status():
 def upcoming_games(limit: int = 50):
     limit = max(1, min(int(limit), 300))
     return {'games': _upcoming_games_payload(limit=limit)}
+
+
+NEWS_SNAPSHOT_PATH = os.path.join('data', 'raw', 'news_latest.json')
+
+
+def _load_news_snapshot() -> dict:
+    """Headlines written by scripts/fetch_news.py during Data refresh and synced from R2."""
+    empty = {"generated_at_utc": None, "source": None, "items": [], "available": False}
+    if not os.path.exists(NEWS_SNAPSHOT_PATH):
+        return empty
+    try:
+        with open(NEWS_SNAPSHOT_PATH, encoding='utf-8') as fh:
+            payload = json.load(fh)
+    except Exception:
+        return empty
+    if not isinstance(payload, dict):
+        return empty
+    items = []
+    for item in payload.get('items') or []:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get('title') or '').strip()
+        url = str(item.get('url') or '').strip()
+        if not title or not url.startswith(('http://', 'https://')):
+            continue
+        items.append({
+            'id': str(item.get('id') or f'news-{len(items) + 1}'),
+            'title': title,
+            'url': url,
+            'source': item.get('source'),
+            'published_at_utc': item.get('published_at_utc'),
+            'team_abbr': item.get('team_abbr'),
+        })
+    return {
+        'generated_at_utc': payload.get('generated_at_utc'),
+        'source': payload.get('source'),
+        'items': items,
+        'available': bool(items),
+    }
+
+
+@app.get('/news')
+def news():
+    """Latest NBA headlines snapshot. Never fetches upstream; the Data refresh workflow updates it."""
+    return _load_news_snapshot()
 
 
 @app.get('/standings')

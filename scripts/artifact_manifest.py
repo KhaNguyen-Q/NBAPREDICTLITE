@@ -16,6 +16,8 @@ DATA_FILES = [
     "data/raw/players_raw.csv",
     "data/raw/player_game_logs_raw.csv",
     "data/raw/schedule_source_status.json",
+    # "Latest News" snapshot written by scripts/fetch_news.py.
+    "data/raw/news_latest.json",
     "data/raw/pipeline_status_latest.json",
     "data/processed/upcoming_inference_features.csv",
     "data/processed/games_with_features.csv",

@@ -1,4 +1,5 @@
 import type { SlatePredictionResponse } from './lib/topPredictions'
+import { normalizeNewsSnapshot, type NewsFeed } from './lib/newsFeed'
 import type {
   LiveBoxscoreResponse,
   LiveGamesResponse,
@@ -194,4 +195,33 @@ export function fetchPredictSlate(
     timeoutMs: PREDICT_TIMEOUT_MS,
     ...options,
   })
+}
+
+async function fetchNewsSnapshot(): Promise<NewsFeed | null> {
+  if (!SNAPSHOT_URL) return null
+  try {
+    const response = await fetch(`${SNAPSHOT_URL}/news.json`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(SNAPSHOT_TIMEOUT_MS),
+    })
+    if (!response.ok) return null
+    return normalizeNewsSnapshot(await response.json())
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Headlines refreshed by the Data refresh workflow. Prefers the public R2 snapshot
+ * (served by public-data-worker, which never sleeps), then the API copy of the same file.
+ * Returns null when neither has headlines, so the card can say so instead of faking news.
+ */
+export async function fetchNews(): Promise<NewsFeed | null> {
+  const snapshot = await fetchNewsSnapshot()
+  if (snapshot) return snapshot
+  try {
+    return normalizeNewsSnapshot(await requestJson<unknown>('/news', { timeoutMs: 8_000 }))
+  } catch {
+    return null
+  }
 }

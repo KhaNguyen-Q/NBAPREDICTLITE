@@ -20,6 +20,7 @@ from scripts.get_data import (
     ingest_recent_results,
 )
 from scripts.fetch_schedule import fetch_upcoming_schedule
+from scripts.fetch_news import refresh_news
 from scripts.fetch_availability import fetch_availability_for_upcoming
 from scripts.build_features import main as build_features_main
 from scripts.build_inference_features import main as build_inference_features_main
@@ -100,6 +101,8 @@ def _pipeline_steps_for_profile(profile: str, fast_ingest: bool = None):
         return results + [
             ("fetch_schedule", lambda: fetch_upcoming_schedule(days_ahead=7)),
             ("fetch_availability", fetch_availability_for_upcoming),
+            # Best-effort: refresh_news keeps the previous snapshot if every feed fails.
+            ("fetch_news", refresh_news),
             ("build_inference_features", build_inference_features_main),
             ("generate_monitoring_report", generate_monitoring_report),
             ("generate_prediction_quality_report", generate_prediction_quality_report),
@@ -111,6 +114,8 @@ def _pipeline_steps_for_profile(profile: str, fast_ingest: bool = None):
         ("fetch_odds", fetch_odds_data),
         ("fetch_schedule", lambda: fetch_upcoming_schedule(days_ahead=7)),
         ("fetch_availability", fetch_availability_for_upcoming),
+        # Best-effort: refresh_news keeps the previous snapshot if every feed fails.
+        ("fetch_news", refresh_news),
         ("build_features", build_features_main),
         ("build_inference_features", build_inference_features_main),
         ("generate_monitoring_report", generate_monitoring_report),

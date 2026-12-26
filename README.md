@@ -168,6 +168,7 @@ The FastAPI title is **Court Oracle API**. Docs are at `/docs` when `API_DOCS_EN
 | `GET` | `/health` | Public | Liveness, data/model versions |
 | `GET` | `/models` | Public | Catalog of models, labels, and `same_as` when two slots are the same artifact |
 | `GET` | `/upcoming-games` | Public | Upcoming slate |
+| `GET` | `/news` | Public | API copy of the R2 snapshot; the frontend prefers `public/news.json` from public-data-worker |
 | `GET` | `/standings` | Public | ESPN standings (cached) |
 | `GET` | `/games/live` | Public | ESPN scoreboard |
 | `GET` | `/games/live/{event_id}/boxscore` | Public | Box score for one ESPN event |
@@ -272,7 +273,7 @@ Court Oracle is a demonstration sports-analytics app. It is not affiliated with,
 Other known limits, checked against the code and recent reviews:
 
 - `/404.html` returns HTTP 200 because of how Vercel serves the custom 404 file.
-- Some news links go to section hubs rather than a single story.
+- The home-page Latest News card shows headlines from the snapshot written by Data refresh (every 3 hours). Until the first refresh after this change is published, the card says headlines are unavailable.
 - Champion and Baseline are the same model whenever the promotion gate keeps the baseline; the UI says so instead of inventing a second model.
 - The most precise per-game interval needs artifacts that include an `uncertainty` block. Until a retrain that writes that block has been published to R2, the API uses an approximate interval that still varies by game.
 - Seed CSVs and model pickles in git are for local and cold-start boots. Production should follow the R2 release, not a hand-edited `data/` tree.
